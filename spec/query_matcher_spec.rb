@@ -202,9 +202,28 @@ RSpec.describe RSpec::Query::QueryMatcher do
       MSG
     end
 
-    it "ignores queries with no tables" do
+    it "allows a SELECT with no tables" do
       stub_capture(users, "SELECT 1")
       expect {}.to only_query(:users)
+    end
+
+    it "fails on any other statement with no tables" do
+      stub_capture(users, "PRAGMA optimize", "VACUUM")
+      expect {
+        expect {}.to only_query(:users)
+      }.to fail_with(<<~MSG.chomp)
+        expected block to only query "users"
+          users: 1 (ok)
+          (no tables): 2 (not listed)
+          - #{users}  (users)
+          * PRAGMA optimize  (no tables)
+          * VACUUM  (no tables)
+      MSG
+    end
+
+    it "allows a statement with no tables by a listed pattern" do
+      stub_capture(users, "VACUUM")
+      expect {}.to only_query(:users, /VACUUM/)
     end
 
     it "takes a count chain for a single table" do

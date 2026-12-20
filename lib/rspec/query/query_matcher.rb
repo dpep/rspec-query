@@ -147,9 +147,13 @@ module RSpec
       end
 
       # only_query: a query is listed if it matches a listed pattern, or touches only listed tables.
+      # With no tables, only a SELECT (`SELECT 1`) is harmless; DDL and the unparsed are not.
       def listed?(query)
         patterns, tables = @expected.keys.partition { |key| key.is_a?(Regexp) }
-        patterns.any? { |pattern| pattern.match?(query.sql) } || (query.tables - tables).empty?
+        return true if patterns.any? { |pattern| pattern.match?(query.sql) }
+        return query.read? if query.tables.empty?
+
+        (query.tables - tables).empty?
       end
 
       # A hash entry as written in a call: `users: 2`, `/x/ => 2`.
@@ -247,7 +251,7 @@ module RSpec
           status = @failing.include?(key) ? "expected #{count_phrase(count || (1..))}" : "ok"
           "  #{label(key)}: #{@actual[key]} (#{status})"
         end
-        unlisted = @unlisted.flat_map(&:tables).tally.except(*@expected.keys)
+        unlisted = @unlisted.flat_map { |query| query.tables.empty? ? ["(no tables)"] : query.tables }.tally.except(*@expected.keys)
         lines += unlisted.map { |table, count| "  #{table}: #{count} (not listed)" }
         lines.join("\n")
       end
