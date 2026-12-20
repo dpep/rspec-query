@@ -133,6 +133,11 @@ RSpec.describe RSpec::Query::SQL do
     ["SELECT * FROM `users` WHERE name = 'it\\'s FROM orders' AND id IN (SELECT user_id FROM payments)", %w[users payments], :select],
     ["SELECT * FROM users WHERE path = 'C:\\' AND id IN (SELECT user_id FROM payments)", %w[users payments], :select],
     ["SELECT * FROM users WHERE name = 'café' AND id IN (SELECT user_id FROM payments)", %w[users payments], :select],
+    # postgres dollar quoting
+    ["SELECT $tag$ ' $tag$ FROM orders", %w[orders], :select],
+    ["SELECT $$ FROM orders $$ AS x FROM users", %w[users], :select],
+    ["SELECT * FROM users WHERE name = $q$it's FROM $$ orders$q$ AND id IN (SELECT 1 FROM payments)", %w[users payments], :select],
+    ["SELECT * FROM users WHERE id = $id AND name = $name", %w[users], :select],
     # sqlite and postgres with prepared_statements: false; a backtick in a literal
     ['SELECT "users".* FROM "users" WHERE ("users"."name" = \'`\' OR "users"."name" = \'C:\\\') AND "users"."id" IN (SELECT "orders"."user_id" FROM "orders")', %w[users orders], :select],
     ["SELECT `users`.* FROM `users` WHERE `users`.`bio` = 'it\\'s from paris' AND `users`.`id` = 1", %w[users], :select],
@@ -392,6 +397,10 @@ RSpec.describe RSpec::Query::SQL do
         .to eq "SELECT * FROM users WHERE name = ? OR name = ? OR id = ?"
       expect(fingerprint("SELECT * FROM `users` WHERE name = 'it\\'s' OR id = 1"))
         .to eq "SELECT * FROM `users` WHERE name = ? OR id = ?"
+    end
+
+    it "replaces dollar-quoted strings" do
+      expect(fingerprint("SELECT $$it's$$, $a$x$a$ FROM users")).to eq "SELECT ?, ? FROM users"
     end
 
     it "keeps text after multibyte characters" do

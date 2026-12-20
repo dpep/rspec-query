@@ -195,6 +195,9 @@ module RSpec
               escapes = backslashes || prefix.start_with?("E", "e")
               s.skip(escapes ? /(?>[^'\\]+|''|\\.)*(?:'|\z)/m : /(?>[^']+|'')*(?:'|\z)/m)
               [:string]
+            elsif (tag = s.scan(/\$(?:[[:alpha:]_][[:word:]]*)?\$/)) # postgres $tag$...$tag$
+              s.skip_until(/#{Regexp.escape(tag)}/) || s.terminate
+              [:string]
             elsif s.scan(/"((?:[^"]|"")*)"?/)
               [:ident, s[1].gsub('""', '"')]
             elsif s.scan(/`((?:[^`]|``)*)`?/)
