@@ -4,9 +4,29 @@ module RSpec
     class NPlusOneMatcher
       include RSpec::Matchers::Composable
 
+      def initialize
+        @tables = []
+        @pattern = nil
+      end
+
+      # Only groups whose queries touch any of these tables or models.
+      def on(*targets)
+        raise ArgumentError, "on needs at least one table or model" if targets.empty?
+
+        @tables = targets.map { |target| RSpec::Query.table_name(target) }
+        self
+      end
+
+      # Only groups whose SQL matches: a Regexp, or a String substring.
+      def matching(pattern)
+        @pattern = QueryMatcher.pattern(pattern)
+        self
+      end
+
       def matches?(block)
         @queries = RSpec::Query.capture(&block)
-        @groups = @queries.n_plus_ones
+        @all_groups = @queries.n_plus_ones
+        @groups = @all_groups.select { |group| wanted?(group) }
         @groups.any?
       end
 
@@ -18,19 +38,35 @@ module RSpec
       def supports_value_expectations? = false
 
       def description
-        "cause N+1 queries"
+        desc = "cause N+1 queries"
+        desc += " on #{Formatter.sentence(@tables.map(&:inspect), "or")}" if @tables.any?
+        desc += " matching #{@pattern.inspect}" if @pattern
+        desc
       end
 
       def failure_message
         head = "expected block to #{description}"
         return "#{head}, but no queries were made" if @queries.empty?
+        return "#{head}, but no query repeated\n#{Formatter.list(@queries)}" if @all_groups.empty?
 
-        "#{head}, but no query repeated\n#{Formatter.list(@queries)}"
+        "#{head}, but found #{@all_groups.size} elsewhere:\n#{groups(@all_groups)}"
       end
 
       def failure_message_when_negated
-        groups = @groups.map { |group| Formatter.group(group) }
-        "expected block not to #{description}, but found #{@groups.size}:\n#{groups.join("\n")}"
+        "expected block not to #{description}, but found #{@groups.size}:\n#{groups(@groups)}"
+      end
+
+      private
+
+      def wanted?(group)
+        return false if @tables.any? && !group.tables.intersect?(@tables)
+        return false if @pattern && QueryMatcher.narrow(group, @pattern).empty?
+
+        true
+      end
+
+      def groups(groups)
+        groups.map { |group| Formatter.group(group) }.join("\n")
       end
     end
   end

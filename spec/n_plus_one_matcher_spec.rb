@@ -50,6 +50,45 @@ RSpec.describe RSpec::Query::NPlusOneMatcher do
     }.to fail_with("expected block to cause N+1 queries, but no queries were made")
   end
 
+  describe "narrowing" do
+    let(:comments) { 'SELECT "comments".* FROM "comments" WHERE "comments"."post_id" = ?' }
+    let(:comment_query) { build_query(comments, backtrace: ["app/views/posts/show.html.erb:9"]) }
+
+    before do
+      queries = stub_capture(post_query, post_query, comment_query, comment_query)
+      stub_groups(queries, [[post_query] * 2, [comment_query] * 2])
+    end
+
+    it "keeps only the groups on the given tables or models" do
+      expect {}.to cause_n_plus_one.on(Post)
+      expect {}.not_to cause_n_plus_one.on(:users)
+      expect {
+        expect {}.not_to cause_n_plus_one.on(:comments, :users)
+      }.to fail_with(<<~MSG.chomp)
+        expected block not to cause N+1 queries on "comments" or "users", but found 1:
+          2x #{comments}
+              from app/views/posts/show.html.erb:9
+      MSG
+    end
+
+    it "keeps only the groups whose SQL matches" do
+      expect {}.not_to cause_n_plus_one.matching(/FOR UPDATE/)
+      expect {}.to cause_n_plus_one.on(:posts).matching('"user_id"')
+    end
+
+    it "shows the groups it left out when a pinned one goes away" do
+      expect {
+        expect {}.to cause_n_plus_one.on(:users)
+      }.to fail_including('expected block to cause N+1 queries on "users", but found 2 elsewhere:', "2x #{comments}")
+    end
+
+    it "rejects an empty or invalid narrowing" do
+      expect { cause_n_plus_one.on }.to raise_error(ArgumentError, /at least one table/)
+      expect { cause_n_plus_one.on(1) }.to raise_error(ArgumentError, /got 1/)
+      expect { cause_n_plus_one.matching(1) }.to raise_error(ArgumentError, /Regexp or a String/)
+    end
+  end
+
   describe "against a real database", :integration do
     around do |example|
       ActiveRecord::Base.transaction do

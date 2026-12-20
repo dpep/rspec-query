@@ -12,6 +12,7 @@ module RSpec
     #   expect { checkout }.to query(:users, Order)       # each of these, at least once
     #   expect { checkout }.not_to query(:payments, :refunds)  # none of these
     #   expect { checkout }.to query(users: 1, Order => 2..)
+    #   expect { checkout }.to query(Order).matching(/FOR UPDATE/).once
     def query(*targets)
       RSpec::Query::QueryMatcher.new(targets)
     end
@@ -38,6 +39,7 @@ module RSpec
     # Asserts the block repeats a read from the same call site.
     #
     #   expect { get :index }.not_to cause_n_plus_one
+    #   expect { get :index }.not_to cause_n_plus_one.on(Post).matching(/user_id/)
     def cause_n_plus_one
       RSpec::Query::NPlusOneMatcher.new
     end
