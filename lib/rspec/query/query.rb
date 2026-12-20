@@ -23,6 +23,8 @@ module RSpec
       def read? = operation == :select
       def write? = %i[insert update delete].include?(operation)
       def source = backtrace.first
+
+      def touches?(table) = tables.any? { |t| RSpec::Query.same_table?(table, t) }
     end
   end
 end

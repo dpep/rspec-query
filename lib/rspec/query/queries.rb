@@ -20,7 +20,7 @@ module RSpec
 
       def touching(target)
         table = RSpec::Query.table_name(target)
-        Queries.new(@queries.select { |q| q.tables.include?(table) })
+        Queries.new(@queries.select { |q| q.touches?(table) })
       end
 
       # A Regexp, or a String matched as a substring of the SQL.

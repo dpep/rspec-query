@@ -33,6 +33,17 @@ module RSpec
         raise ArgumentError, "expected a table name or ActiveRecord model, got #{target.inspect}"
       end
 
+      # Whether a target's table and a query's table are the same: equal, or one
+      # side schema-qualified and its last segment the other's bare name.
+      # Every table comparison goes through here.
+      def same_table?(a, b)
+        return true if a == b
+        return false if a.include?(".") == b.include?(".")
+
+        qualified, bare = a.include?(".") ? [a, b] : [b, a]
+        qualified.split(".").last == bare
+      end
+
       private
 
       def model_table_name(model)

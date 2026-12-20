@@ -354,6 +354,36 @@ RSpec.describe RSpec::Query::QueryMatcher do
     end
   end
 
+  describe "schema-qualified tables" do
+    let(:public_users) { 'SELECT * FROM "public"."users"' }
+    let(:invoices) { 'SELECT * FROM "invoices"' }
+
+    before do
+      stub_const("Invoice", Class.new(ActiveRecord::Base) { self.table_name = "billing.invoices" })
+    end
+
+    it "matches a bare target to a qualified table, and a qualified model to a bare one" do
+      stub_capture(public_users, invoices)
+      expect {}.to query(users: 1, Invoice => 1)
+      expect {}.to only_query(:users, Invoice)
+      expect {}.not_to query("audit.users")
+    end
+
+    it "lets cause_n_plus_one.on match either way" do
+      stub_capture(public_users, public_users, invoices, invoices)
+      expect {}.to cause_n_plus_one.on(:users)
+      expect {}.to cause_n_plus_one.on(Invoice)
+      expect {}.not_to cause_n_plus_one.on("audit.users")
+    end
+
+    it "fails only_query on a qualified table in another schema" do
+      stub_capture('SELECT * FROM "audit"."users"')
+      expect {
+        expect {}.to only_query("public.users" => 0..)
+      }.to fail_including("audit.users: 1 (not listed)")
+    end
+  end
+
   describe "make_queries" do
     it "is query, for groups where let(:query) shadows the matcher" do
       stub_capture(users)

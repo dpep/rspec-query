@@ -16,6 +16,14 @@ RSpec.describe RSpec::Query::Queries do
     expect(queries.reads.touching(:users)).to be_a(described_class)
   end
 
+  it "matches a schema-qualified table against its bare name, either way round" do
+    qualified = query('SELECT * FROM "public"."users"')
+    queries = described_class.new([qualified, select_orders, query('SELECT * FROM "audit"."users"')])
+
+    expect(queries.touching(:users).to_a).to eq [qualified, select_orders, queries[2]]
+    expect(queries.touching("public.users").to_a).to eq [qualified, select_orders]
+  end
+
   describe "#matching" do
     it "narrows by a Regexp on the SQL" do
       expect(queries.matching(/\AINSERT/).to_a).to eq [insert_order]

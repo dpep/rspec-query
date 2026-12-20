@@ -1,4 +1,19 @@
 RSpec.describe RSpec::Query do
+  describe ".same_table?" do
+    it "matches equal names, or a qualified name's last segment against a bare name" do
+      expect(described_class.same_table?("users", "users")).to be true
+      expect(described_class.same_table?("users", "public.users")).to be true
+      expect(described_class.same_table?("billing.invoices", "invoices")).to be true
+      expect(described_class.same_table?("public.users", "public.users")).to be true
+    end
+
+    it "doesn't match different schemas, or a bare name against a schema" do
+      expect(described_class.same_table?("public.users", "audit.users")).to be false
+      expect(described_class.same_table?("users", "public.orders")).to be false
+      expect(described_class.same_table?("public", "public.users")).to be false
+    end
+  end
+
   describe ".table_name" do
     it "accepts strings, symbols, and models" do
       expect(described_class.table_name("users")).to eq "users"
