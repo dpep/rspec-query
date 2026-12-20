@@ -520,6 +520,11 @@ RSpec.describe RSpec::Query::QueryMatcher do
         expect { query.at_least(2).at_most(2) }.to raise_error(ArgumentError, /use one count: `exactly\(2\)`/)
       end
 
+      it "names the stricter bound when both are on the same side" do
+        expect { query.at_least(2).at_least(3) }.to raise_error(ArgumentError, "query already has a count, at_least(2); use one count: `at_least(3)`")
+        expect { query(:users).at_most(5).at_most(3) }.to raise_error(ArgumentError, "query already has a count, at_most(5); use one count: `at_most(3)`")
+      end
+
       it "refuses before not_to runs the block" do
         ran = false
         expect {

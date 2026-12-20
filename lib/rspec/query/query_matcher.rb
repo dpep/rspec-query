@@ -210,7 +210,7 @@ module RSpec
         self
       end
 
-      # A second chain would silently replace the first. When both can hold, name the Range that says so.
+      # A second chain would silently replace the first. When both can hold, name the one count that says so.
       def refuse_second_count!(count)
         head = "#{matcher_name} already has a count, #{@count_chain}"
         bounds = [@expected.empty? ? @total : @expected.values.first, count].map do |c|
@@ -218,8 +218,10 @@ module RSpec
         end
         min = bounds.map(&:first).max
         max = bounds.filter_map(&:last).min
-        raise ArgumentError, "#{head}; give it one count" if max.nil? || min > max
+        raise ArgumentError, "#{head}; give it one count" if max && min > max
         raise ArgumentError, "#{head}; use one count: `exactly(#{min})`" if min == max
+        raise ArgumentError, "#{head}; use one count: `at_least(#{min})`" if max.nil?
+        raise ArgumentError, "#{head}; use one count: `at_most(#{max})`" if min.zero?
 
         suggestion =
           if @expected.empty?
