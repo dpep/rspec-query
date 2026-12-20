@@ -1,0 +1,43 @@
+name: Release
+
+on:
+  push:
+    tags: [ "[0-9]+.[0-9]+.[0-9]+*" ]
+
+permissions:
+  contents: read
+
+jobs:
+  release:
+    if: github.repository == 'dpep/rspec-query'
+    runs-on: ubuntu-latest
+
+    # must match the environment in the rubygems.org trusted publisher
+    environment:
+      name: rubygems
+      url: https://rubygems.org/gems/rspec-query
+
+    permissions:
+      contents: write # GitHub release
+      id-token: write # OIDC token for rubygems.org
+
+    steps:
+      - name: clone ${{ github.repository }}
+        uses: actions/checkout@v7
+      - name: setup Ruby
+        uses: ruby/setup-ruby@v1
+        with:
+          ruby-version: "3.4"
+          bundler-cache: true
+      - name: check the tag matches the gem version
+        run: test "$(ruby -Ilib -e 'require "rspec/query/version"; print RSpec::Query::VERSION')" = "${GITHUB_REF_NAME}"
+      - name: configure rubygems.org credentials
+        uses: rubygems/configure-rubygems-credentials@v2.2.0
+      - name: build and push the gem
+        run: |
+          gem build rspec-query.gemspec
+          gem push "rspec-query-${GITHUB_REF_NAME}.gem"
+      - name: create GitHub release
+        run: gh release create "${GITHUB_REF_NAME}" --verify-tag --title "${GITHUB_REF_NAME}" --notes "See [CHANGELOG.md](https://github.com/dpep/rspec-query/blob/main/CHANGELOG.md)."
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
