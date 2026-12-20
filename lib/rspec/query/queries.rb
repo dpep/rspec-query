@@ -23,9 +23,12 @@ module RSpec
         Queries.new(@queries.select { |q| q.tables.include?(table) })
       end
 
-      # One Queries per N+1 group. Implemented by lane B.
+      # One Queries per N+1: reads repeated from an identical call stack.
       def n_plus_ones
-        raise NotImplementedError
+        reads.group_by { |q| [q.fingerprint, q.backtrace] }
+          .values
+          .select { |group| group.size > 1 }
+          .map { |group| Queries.new(group) }
       end
     end
   end

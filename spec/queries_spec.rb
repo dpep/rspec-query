@@ -1,0 +1,69 @@
+RSpec.describe RSpec::Query::Queries do
+  def query(sql, backtrace: ["app/models/user.rb:1"])
+    RSpec::Query::Query.from_payload({ sql:, name: "SQL" }, backtrace:)
+  end
+
+  let(:select_users) { query('SELECT * FROM "users"') }
+  let(:select_orders) { query('SELECT * FROM "orders" JOIN "users" ON 1') }
+  let(:insert_order) { query('INSERT INTO "orders" DEFAULT VALUES') }
+
+  subject(:queries) { described_class.new([select_users, select_orders, insert_order]) }
+
+  it "narrows to reads, writes, and queries touching a table" do
+    expect(queries.reads.to_a).to eq [select_users, select_orders]
+    expect(queries.writes.to_a).to eq [insert_order]
+    expect(queries.touching(Order).to_a).to eq [select_orders, insert_order]
+    expect(queries.reads.touching(:users)).to be_a(described_class)
+  end
+
+  it "lists unique tables" do
+    expect(queries.tables).to eq %w[users orders]
+  end
+
+  describe "#n_plus_ones" do
+    it "groups reads repeated from the same call stack" do
+      queries = RSpec::Query.capture do
+        [1, 2, 3].each { |id| User.where(id:).first }
+        Order.count
+      end
+
+      groups = queries.n_plus_ones
+      expect(groups.size).to eq 1
+      expect(groups.first).to be_a(described_class)
+      expect(groups.first.size).to eq 3
+      expect(groups.first.tables).to eq ["users"]
+    end
+
+    it "ignores the same query from different call sites" do
+      queries = RSpec::Query.capture do
+        User.where(id: 1).first
+        User.where(id: 2).first
+      end
+
+      expect(queries.n_plus_ones).to be_empty
+    end
+
+    it "keys on the whole stack, so one helper line called from two places is not grouped" do
+      helper = -> { User.where(id: 1).first }
+      queries = RSpec::Query.capture do
+        helper.call
+        helper.call
+      end
+
+      expect(queries.map(&:source).uniq.size).to eq 1
+      expect(queries.n_plus_ones).to be_empty
+    end
+
+    it "groups queries without app frames by fingerprint alone" do
+      queries = described_class.new(Array.new(2) { query('SELECT * FROM "users"', backtrace: []) })
+
+      expect(queries.n_plus_ones.map(&:size)).to eq [2]
+    end
+
+    it "ignores repeated writes" do
+      queries = described_class.new([insert_order, insert_order])
+
+      expect(queries.n_plus_ones).to be_empty
+    end
+  end
+end
