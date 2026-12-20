@@ -96,6 +96,56 @@ RSpec.describe RSpec::Query::NPlusOneMatcher do
       }.to fail_including('expected block to cause N+1 queries on "users", but found 2 elsewhere:', "2x #{comments}")
     end
 
+    it "leaves out the groups on the given tables, models or patterns" do
+      expect {}.not_to cause_n_plus_one.except(Post, /"comments"/)
+      expect {}.to cause_n_plus_one.except(:users)
+      expect {
+        expect {}.not_to cause_n_plus_one.except(:posts, :users)
+      }.to fail_with(<<~MSG.chomp)
+        expected block not to cause N+1 queries except on "posts" or "users", but found 1:
+          2x #{comments}
+              from app/views/posts/show.html.erb:9
+      MSG
+    end
+
+    it "lists the excepted groups when a pinned one goes away" do
+      expect {
+        expect {}.to cause_n_plus_one.except(:posts, :comments)
+      }.to fail_including(
+        'expected block to cause N+1 queries except on "posts" or "comments", but found 2 elsewhere:',
+        "2x #{posts}", "2x #{comments}",
+      )
+    end
+
+    it "applies on and except together" do
+      expect {}.not_to cause_n_plus_one.on(:posts).except(:posts)
+      expect {
+        expect {}.not_to cause_n_plus_one.except(:comments).on(:posts, :comments)
+      }.to fail_with(<<~MSG.chomp)
+        expected block not to cause N+1 queries on "posts" or "comments" except on "comments", but found 1:
+          2x #{posts}
+              from app/views/users/index.html.erb:5
+                   app/controllers/users_controller.rb:8
+      MSG
+    end
+
+    it "treats a group as on every table it touches, for on and except alike" do
+      joined = 'SELECT "posts".* FROM "posts" INNER JOIN "users" ON "users"."id" = "posts"."user_id" WHERE "users"."id" = ?'
+      query = build_query(joined, backtrace: ["app/models/post.rb:4"])
+      stub_capture(query, query)
+
+      expect {}.to cause_n_plus_one.on(:users)
+      expect {}.not_to cause_n_plus_one.except(:users)
+    end
+
+    it "refuses a second except, an empty one, or a model with no table" do
+      expect { cause_n_plus_one.except(:posts).except(User) }.to raise_error(
+        ArgumentError, "except takes every target in one call: `except(:posts, :users)`",
+      )
+      expect { cause_n_plus_one.except }.to raise_error(ArgumentError, "except needs at least one table, model or pattern")
+      expect { cause_n_plus_one.except(ApplicationRecord) }.to raise_error(ArgumentError, /ApplicationRecord has no table/)
+    end
+
     it "refuses a second on or matching" do
       expect { cause_n_plus_one.on(:posts).on(User) }.to raise_error(
         ArgumentError, "on takes every target in one call: `on(:posts, :users)`",
@@ -182,6 +232,18 @@ RSpec.describe RSpec::Query::NPlusOneMatcher do
 
     it "narrows a batch loop's page query away with on" do
       expect { User.find_each(batch_size: 1, &:name) }.not_to cause_n_plus_one.on(:posts)
+    end
+
+    it "allow-lists a known N+1 and still catches the rest" do
+      Post.find_each { |post| post.comments.create!(body: "c") }
+      expect { Post.all.each { |post| post.user.name; post.comments.to_a } }.not_to cause_n_plus_one.except(:comments, :users)
+      expect {
+        expect { Post.all.each { |post| post.user.name; post.comments.to_a } }.not_to cause_n_plus_one.except(:comments)
+      }.to fail_including(<<~MSG.chomp)
+        expected block not to cause N+1 queries except on "comments", but found 1:
+          2x SELECT "users".* FROM "users" WHERE "users"."id" = ? LIMIT ?
+              from spec/n_plus_one_matcher_spec.rb:#{__LINE__ - 4}
+      MSG
     end
 
     it "passes once the association is preloaded" do

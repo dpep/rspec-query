@@ -3,6 +3,8 @@
 - call sites are real paths relative to the project root (the nearest directory holding `spec/`), read once at load. The same line gives the same call site across `Dir.chdir` in the block, from a subdirectory launch and through a symlinked spec path, and a deleted working directory doesn't raise
 - frames outward of RSpec's runner (an app's `bin/rspec` binstub, a `--user-install` gem bin, a symlinked `BUNDLE_PATH`) are dropped
 - gem frames from a `bundle install --standalone` bundle are dropped
+<!-- lane: n-plus-one-except -->
+- `cause_n_plus_one.except(*targets)`: the mirror of `.on`, leaving out N+1s that touch the given tables or models or match the given patterns, so `not_to cause_n_plus_one.except(:comments)` allow-lists a known N+1 and guards the rest. Combines with `.on` and `.matching`
 
 ## 0.1.0 (2026-12-20)
 - initial release
