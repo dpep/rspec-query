@@ -20,8 +20,9 @@ module RSpec
       KEYWORDS = %w[
         AND AS CROSS DEFAULT DELETE EXCEPT FETCH FOR FORCE FROM FULL GROUP HAVING
         IGNORE INNER INSERT INTERSECT INTO JOIN LATERAL LEFT LIMIT LOCK NATURAL
-        NOT OF OFFSET ON OR ORDER OUTER PARTITION RETURNING RIGHT SELECT SET
-        STRAIGHT_JOIN TABLESAMPLE UNION UPDATE USE USING VALUES WHERE WINDOW WITH
+        NOT OF OFFSET ON OR ORDER OUTER PARTITION REFERENCES RETURNING RIGHT SELECT
+        SET STRAIGHT_JOIN TABLE TABLESAMPLE UNION UPDATE USE USING VALUES WHERE
+        WINDOW WITH
       ].to_set.freeze
 
       LITERALS = %i[string number placeholder].freeze
@@ -199,7 +200,7 @@ module RSpec
             elsif s.scan(/`((?:[^`]|``)*)`?/)
               backslashes = true if backslashes.nil?
               [:ident, s[1].gsub("``", "`")]
-            elsif s.scan(/\[([[:alpha:]_][^\]]*)\]/)
+            elsif !subscript?(tokens.last) && s.scan(/\[([[:alpha:]_][^\]]*)\]/)
               [:ident, s[1]]
             elsif s.skip(/::/)
               [:punct]
@@ -222,6 +223,15 @@ module RSpec
         tokens
       end
       private_class_method :tokenize
+
+      # [ after a value is a subscript or ARRAY[...], not a [name]
+      def subscript?(prev)
+        return false unless prev
+        return !KEYWORDS.include?(prev.value.upcase) if prev.type == :word
+
+        prev.type != :punct || prev.value == ")" || prev.value == "]"
+      end
+      private_class_method :subscript?
 
       # Walks the tokens with a paren stack. Each open paren is a :query
       # (subquery or CTE body, scanned normally) or an :expr (function args,

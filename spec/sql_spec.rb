@@ -101,6 +101,13 @@ RSpec.describe RSpec::Query::SQL do
     ['SELECT * FROM "order items" JOIN "select" ON true', ["order items", "select"], :select],
     ['SELECT * FROM "we""ird"', ['we"ird'], :select],
     ["SELECT * FROM [users] JOIN [dbo].[orders] ON 1 = 1", %w[users dbo.orders], :select],
+    ["SELECT [id], (SELECT COUNT(*) FROM payments) FROM [users]", %w[payments users], :select],
+    ["CREATE TABLE [x] ([id] int REFERENCES [users])", %w[x users], :other],
+    # postgres arrays and subscripts aren't [names]
+    ["SELECT ARRAY[users.id, (SELECT MAX(id) FROM orders)] FROM users", %w[orders users], :select],
+    ["SELECT ARRAY[id, user_id] FROM orders", %w[orders], :select],
+    ["SELECT (ARRAY[1, 2])[(SELECT 1 FROM orders LIMIT 1)] FROM users", %w[orders users], :select],
+    ["SELECT tags[1], tags[i] FROM posts", %w[posts], :select],
   ]
 
   corpus "comments and query-log tags", [
