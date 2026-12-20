@@ -53,7 +53,7 @@ module RSpec
 
       # Table names, unique, in first-seen order. CTE names are left out.
       def tables(sql)
-        TableWalker.new(tokenize(sql)).call.first
+        walk(sql).first
       end
 
       # The tables a statement writes: INSERT/MERGE INTO, UPDATE (every table
@@ -61,8 +61,21 @@ module RSpec
       # TRUNCATE targets, including writes inside CTEs. Tables only read in a
       # subquery, join or USING are left out.
       def write_tables(sql)
-        TableWalker.new(tokenize(sql)).call.last
+        walk(sql).last
       end
+
+      # Whether backslashes escape quotes depends on the database: mysql yes,
+      # postgres and sqlite no. SQL with a backslash is read the default way
+      # (escapes after a backtick identifier) and with escapes throughout,
+      # and a table either reading finds is reported.
+      def walk(sql)
+        sql = normalize(sql)
+        return TableWalker.new(tokenize(sql)).call unless sql.include?("\\")
+
+        readings = [nil, true].map { |backslashes| TableWalker.new(tokenize(sql, backslashes:)).call }
+        readings.transpose.map { |lists| lists.flatten.uniq }
+      end
+      private_class_method :walk
 
       # :select, :insert, :update, :delete, or :other
       def operation(sql)
@@ -138,13 +151,12 @@ module RSpec
       end
       private_class_method :normalize
 
+      # backslashes: whether \' escapes a quote. By default, once a backtick
+      # identifier appears: AR's mysql adapters quote names with backticks
+      # and escape strings with backslashes; postgres and sqlite do neither.
       # comments: when given, collects the [start, end] byte range of each comment
-      def tokenize(sql, comments: nil)
+      def tokenize(sql, backslashes: nil, comments: nil)
         sql = normalize(sql)
-
-        # AR's mysql adapters quote identifiers with backticks and escape
-        # strings with backslashes; postgres and sqlite do neither.
-        backslashes = sql.include?("`")
         # Postgres nests block comments, sqlite and mysql don't. An inner /*
         # nests only while nesting closes; once it hasn't, the first */ ends
         # every comment.
@@ -182,6 +194,7 @@ module RSpec
             elsif s.scan(/"((?:[^"]|"")*)"?/)
               [:ident, s[1].gsub('""', '"')]
             elsif s.scan(/`((?:[^`]|``)*)`?/)
+              backslashes = true if backslashes.nil?
               [:ident, s[1].gsub("``", "`")]
             elsif s.scan(/\[([[:alpha:]_][^\]]*)\]/)
               [:ident, s[1]]

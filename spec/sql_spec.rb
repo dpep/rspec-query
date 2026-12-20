@@ -118,6 +118,13 @@ RSpec.describe RSpec::Query::SQL do
     ["SELECT * FROM `users` WHERE name = 'it\\'s FROM orders' AND id IN (SELECT user_id FROM payments)", %w[users payments], :select],
     ["SELECT * FROM users WHERE path = 'C:\\' AND id IN (SELECT user_id FROM payments)", %w[users payments], :select],
     ["SELECT * FROM users WHERE name = 'café' AND id IN (SELECT user_id FROM payments)", %w[users payments], :select],
+    # sqlite and postgres with prepared_statements: false; a backtick in a literal
+    ['SELECT "users".* FROM "users" WHERE ("users"."name" = \'`\' OR "users"."name" = \'C:\\\') AND "users"."id" IN (SELECT "orders"."user_id" FROM "orders")', %w[users orders], :select],
+    ["SELECT `users`.* FROM `users` WHERE `users`.`bio` = 'it\\'s from paris' AND `users`.`id` = 1", %w[users], :select],
+    # mysql find_by_sql with a sanitized literal, no backticks
+    ["SELECT * FROM users WHERE name = 'it\\'s' AND id IN (SELECT user_id FROM payments)", %w[users payments], :select],
+    # read both ways, a string ending in a backslash errs toward a table
+    ["SELECT * FROM users WHERE path = 'C:\\' AND name = 'x FROM orders'", %w[users orders], :select],
     ['SELECT "é", x FROM "naïve" JOIN orders ON true', %w[naïve orders], :select],
   ]
 
@@ -332,6 +339,13 @@ RSpec.describe RSpec::Query::SQL do
       expect(fingerprint('/*app:x*/ SELECT "users".* FROM "users" /*line:12*/'))
         .to eq fingerprint('SELECT "users".* FROM "users" /*line:99*/')
       expect(fingerprint('SELECT "users".* FROM "users" /*line:12*/')).to eq 'SELECT "users".* FROM "users"'
+    end
+
+    it "reads backslash escapes only after a backtick identifier" do
+      expect(fingerprint("SELECT * FROM users WHERE name = '`' OR name = 'C:\\' OR id = 1"))
+        .to eq "SELECT * FROM users WHERE name = ? OR name = ? OR id = ?"
+      expect(fingerprint("SELECT * FROM `users` WHERE name = 'it\\'s' OR id = 1"))
+        .to eq "SELECT * FROM `users` WHERE name = ? OR id = ?"
     end
 
     it "keeps text after multibyte characters" do
