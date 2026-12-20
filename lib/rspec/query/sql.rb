@@ -231,7 +231,7 @@ module RSpec
         def initialize(tokens)
           @tokens = tokens
           @found = []
-          @ctes = []
+          @ctes = [] # [name, depth of its WITH]
           @stack = []
           @state = nil
           @recursive = false
@@ -338,7 +338,7 @@ module RSpec
             return i + 1 if word?(tok, "NOT", "MATERIALIZED")
 
             if punct?(tok, "(")
-              @ctes << @pending_cte if @recursive
+              @ctes << [@pending_cte, @stack.size] if @recursive
               @stack << Frame.new(:query, :cte_next, @pending_cte)
               @state = nil
               return i + 1
@@ -361,8 +361,11 @@ module RSpec
             @stack << Frame.new(kind)
           elsif punct?(tok, ")")
             frame = @stack.pop
-            @ctes << frame.cte if frame&.cte
+            @ctes << [frame.cte, @stack.size] if frame&.cte
+            @ctes.reject! { |_, depth| depth > @stack.size } # out of their WITH's scope
             @state = frame&.resume
+          elsif punct?(tok, ";")
+            @ctes.reject! { |_, depth| depth >= @stack.size }
           elsif @stack.last&.kind == :expr
             # no tables in expressions, only in their subqueries
           elsif word?(tok, "WITH")
@@ -431,7 +434,7 @@ module RSpec
         # cte: false for a write target, which is always a real table
         def record(name, cte: true)
           return if name.empty?
-          return if cte && @ctes.include?(name.downcase) && !name.include?(".")
+          return if cte && !name.include?(".") && @ctes.any? { |cte_name, _| cte_name == name.downcase }
 
           @last = name
           @found << name unless @found.include?(name)

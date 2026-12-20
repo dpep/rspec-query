@@ -79,6 +79,14 @@ RSpec.describe RSpec::Query::SQL do
     ["WITH d AS (DELETE FROM orders RETURNING *) INSERT INTO archived_orders SELECT * FROM d", %w[orders archived_orders], :insert],
     ["WITH s AS (SELECT id FROM users) UPDATE orders SET total = 0 WHERE user_id IN (SELECT id FROM s)", %w[users orders], :update],
     ["WITH s AS (SELECT id FROM users) DELETE FROM orders WHERE user_id IN (SELECT id FROM s)", %w[users orders], :delete],
+    ['SELECT "orders".* FROM "orders" WHERE "orders"."user_id" IN (WITH "payments" AS (SELECT "orders"."id", "orders"."user_id" FROM "orders") SELECT "users"."id" FROM payments AS users) AND "orders"."id" IN (SELECT "payments"."order_id" FROM "payments")', %w[orders payments], :select],
+    # hand-written: a CTE name is visible only inside its WITH's statement
+    ["SELECT * FROM (WITH orders AS (SELECT 1) SELECT * FROM orders) a, orders", %w[orders], :select],
+    ["WITH a AS (WITH b AS (SELECT 1) SELECT * FROM b) SELECT * FROM a, b", %w[b], :select],
+    ["WITH x AS (SELECT 1) SELECT * FROM x; SELECT * FROM x", %w[x], :select],
+    ["WITH o AS (SELECT * FROM orders) SELECT * FROM o, (SELECT * FROM o) z", %w[orders], :select],
+    ["WITH a AS (SELECT * FROM users), b AS (SELECT * FROM a) SELECT * FROM b", %w[users], :select],
+    ["WITH RECURSIVE t AS (SELECT 1 AS id UNION ALL SELECT id + 1 FROM t WHERE id < 3) SELECT * FROM t, (SELECT * FROM users) u", %w[users], :select],
     # a CTE can't be a write target: these write the real table
     ["WITH tags AS (SELECT 1) INSERT INTO tags (name) VALUES ('a')", %w[tags], :insert],
     ["WITH users AS (SELECT * FROM orders) UPDATE users SET name = 'x'", %w[orders users], :update],
