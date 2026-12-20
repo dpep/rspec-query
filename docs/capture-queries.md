@@ -21,7 +21,7 @@ collection, so they chain.
 |---|---|
 | `tables` | every table touched, as Strings; after `writes`, the tables written |
 | `reads`, `writes` | SELECTs; INSERTs, UPDATEs and DELETEs |
-| `touching(target)` | queries on a table or model; after `writes`, writes to it |
+| `touching(target)` | queries on a table, or on a model's table in its own databases; after `writes`, writes to it |
 | `matching(pattern)` | queries whose SQL matches a Regexp or contains a String |
 | `select`, `filter`, `reject` | queries the block keeps or drops |
 | `first`, `last`, `size` | as on an Array |
@@ -34,8 +34,17 @@ Each query has:
 - `operation`: `:select`, `:insert`, `:update`, `:delete` or `:other`
 - `tables`, and `write_tables` (the tables it writes)
 - `fingerprint`: the SQL with values replaced by `?`
-- `backtrace`, and `source` (its first line)
+- `backtrace`: the lines of your code that ran it, nearest first, relative to
+  the project root (the nearest directory, from where RSpec started, that holds
+  `spec/`); `source` is its first line
 - `read?`, `write?` and `cached?`
+- `database`: the name of the database config it ran on (`"primary"`)
+- `thread`: the Thread that made it
+- `run`: an id for the Rails executor run, one request or job, it was made in;
+  `nil` outside one
+
+Under transactional tests, Rails runs every role on the writer's connection, so
+a replica read records the writer's `database`.
 
 When a failure prints the collection, it shows the same
 [listing](../README.md#failure-messages) as the matchers. `be_empty` cuts that
