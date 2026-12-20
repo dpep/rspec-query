@@ -342,7 +342,27 @@ RSpec.describe RSpec::Query::QueryMatcher do
 
       expect {
         expect {}.to query.matching("FOR UPDATE").twice
-      }.to fail_including('expected block to query the database exactly 2 times matching "FOR UPDATE", but it made 1 matching query')
+      }.to fail_including('expected block to query the database matching "FOR UPDATE" exactly 2 times, but it made 1 matching query')
+    end
+
+    it "counts matching queries on a target, naming the narrowing before the count" do
+      stub_capture(orders, locked, users)
+      expect {
+        expect {}.to query(:orders).matching(/FOR UPDATE/).twice
+      }.to fail_including('expected block to query "orders" matching /FOR UPDATE/ exactly 2 times, but it made 1 matching query on "orders"')
+      expect {
+        expect {}.to write_to_database(:orders).matching(/FOR UPDATE/)
+      }.to fail_including('expected block to write to "orders" matching /FOR UPDATE/, but it made 0 matching writes to "orders"')
+      expect {
+        expect {}.to query(/LIMIT/).matching(/FOR UPDATE/)
+      }.to fail_including("expected block to query /LIMIT/ matching /FOR UPDATE/, but 0 matching queries matched /LIMIT/")
+    end
+
+    it "names the narrowing after several counts" do
+      expect(query(users: 1, orders: 2).matching(/x/).description).to eq(
+        'query "users" exactly 1 time and "orders" exactly 2 times, counting queries matching /x/',
+      )
+      expect(query(:users, :orders).matching(/x/).description).to eq 'query "users" and "orders" matching /x/'
     end
 
     it "is refused under only_query, whose meaning it would blur" do

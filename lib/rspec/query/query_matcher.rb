@@ -111,7 +111,7 @@ module RSpec
       def supports_value_expectations? = true
 
       def description
-        "#{verb} #{object("and")}#{narrowing}"
+        "#{verb} #{object("and")}"
       end
 
       def failure_message
@@ -123,7 +123,7 @@ module RSpec
       end
 
       def failure_message_when_negated
-        head = "expected block not to #{verb} #{object("or")}#{narrowing}"
+        head = "expected block not to #{verb} #{object("or")}"
         return "#{head}, but no queries were made" if @queries.empty?
 
         observed =
@@ -273,11 +273,14 @@ module RSpec
       end
 
       def observed
-        return "it made #{Formatter.pluralize(@scope.size, "#{"matching " if @pattern}#{@writes ? "write" : "query"}")}" if @expected.empty?
+        noun = "#{"matching " if @pattern}#{@writes ? "write" : "query"}"
+        return "it made #{Formatter.pluralize(@scope.size, noun)}" if @expected.empty?
 
         key = @expected.keys.first
         if key.is_a?(Regexp)
-          "#{Formatter.pluralize(@actual[key], @writes ? "write" : "query")} matched #{key.inspect}"
+          "#{Formatter.pluralize(@actual[key], noun)} matched #{key.inspect}"
+        elsif @pattern
+          "it made #{Formatter.pluralize(@actual[key], noun)} #{@writes ? "to" : "on"} #{key.inspect}"
         else
           "it #{@writes ? "wrote to" : "queried"} #{key.inspect} #{Formatter.pluralize(@actual[key], "time")}"
         end
@@ -289,10 +292,6 @@ module RSpec
       end
 
       def narrowed? = @writes || @pattern
-
-      def narrowing
-        @pattern ? " matching #{@pattern.inspect}" : ""
-      end
 
       def matcher_name
         return "write_to_database" if @writes
@@ -306,15 +305,21 @@ module RSpec
         @only ? "only query" : "query"
       end
 
-      # What the block should query: "the database", or the targets with their counts.
+      # What the block should query: "the database", or the targets, then the
+      # narrowing, then the count. Several counts each follow their target, so
+      # the narrowing trails them.
       def object(joiner)
-        return ["the database", (count_phrase(@total) if @total)].compact.join(" ") if @expected.empty?
+        matching = " matching #{@pattern.inspect}" if @pattern
+        return "the database#{matching}#{" #{count_phrase(@total)}" if @total}" if @expected.empty?
+        return "#{Formatter.sentence(@expected.keys.map(&:inspect), joiner)}#{matching}" if @expected.values.none?
 
-        counted = @expected.values.any?
-        words = @expected.map do |key, count|
-          counted ? "#{key.inspect} #{count_phrase(count || (1..))}" : key.inspect
+        if @expected.size == 1
+          key, count = @expected.first
+          return "#{key.inspect}#{matching} #{count_phrase(count)}"
         end
-        Formatter.sentence(words, joiner)
+
+        words = @expected.map { |key, count| "#{key.inspect} #{count_phrase(count || (1..))}" }
+        "#{Formatter.sentence(words, joiner)}#{", counting queries#{matching}" if @pattern}"
       end
 
       def count_phrase(count)
