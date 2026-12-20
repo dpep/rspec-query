@@ -1,15 +1,15 @@
 ## Unreleased
-<!-- lane: databases-threads -->
-- each query records its `database` (the db config name). A model target matches only queries on its own database, in any role or shard, so a same-named table in another database no longer satisfies it; a table name still matches any database. The same read on two databases is no longer an N+1, and in an app with more than one database the listing names each query's: `(audits @animals)`
-- each query records its `thread`, and the listing marks queries from a thread other than the example's `(other thread)`, such as a Capybara server's or a job left running by an earlier example
-- an N+1 is counted within one request or job (one Rails executor run, recorded as `run`), so a once-per-page query on two page loads from a server thread is no longer an N+1; an N+1 inside one page is still caught
-- `between` count chain, taking a Range or two Integers, as in `query.between(2..3).times`: a range of queries with or without a target, with the full listing on failure. Chaining two counts that form a range now suggests it
-<!-- lane: frames -->
-- call sites are real paths relative to the project root (the nearest directory holding `spec/`), read once at load. The same line gives the same call site across `Dir.chdir` in the block, from a subdirectory launch and through a symlinked spec path, and a deleted working directory doesn't raise
+- a model target matches only queries on its own database, in any role or shard; a table name matches any database. A spec that passed on a same-named table in another database fails: target the table name, or the model that owns the table
+- `cause_n_plus_one` counts repeats within one database and one request or job (one Rails executor run). A `to cause_n_plus_one` that pinned the same read on two databases, or a once-per-page query across page loads, fails: neither is an N+1, so remove the pin
+- `cause_n_plus_one.except(*targets)`: the mirror of `.on`, leaving out N+1s that touch the given tables or models or match the given patterns, so `not_to cause_n_plus_one.except(:comments)` allow-lists a known N+1 and guards the rest. Combines with `.on` and `.matching`
+- `between` count chain, taking a Range or two Integers, as in `query.between(2..3).times`: a range of queries, with or without a target, with the full listing on failure
+- each query records its `database` (the database config name), `thread`, and `run` (an id for the Rails executor run, one request or job, it was made in)
+- in an app with more than one database, the failure listing names each query's, as in `(audits @animals)`, and it marks a query from a thread other than the example's `(other thread)`, such as a Capybara server's or a job an earlier example left running
+- chaining two counts that form a range suggests the `between` that says so
+- call sites are real paths relative to the project root (the nearest directory holding `spec/`). The same line gives the same call site across `Dir.chdir` in the block, from a subdirectory launch and through a symlinked spec path, and a deleted working directory doesn't raise
 - frames outward of RSpec's runner (an app's `bin/rspec` binstub, a `--user-install` gem bin, a symlinked `BUNDLE_PATH`) are dropped
 - gem frames from a `bundle install --standalone` bundle are dropped
-<!-- lane: n-plus-one-except -->
-- `cause_n_plus_one.except(*targets)`: the mirror of `.on`, leaving out N+1s that touch the given tables or models or match the given patterns, so `not_to cause_n_plus_one.except(:comments)` allow-lists a known N+1 and guards the rest. Combines with `.on` and `.matching`
+- the gem ships the `docs/` guides, and its page has a real summary and links to the docs and the issue tracker
 
 ## 0.1.0 (2026-12-20)
 - initial release
