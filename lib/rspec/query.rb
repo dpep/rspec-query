@@ -25,16 +25,21 @@ module RSpec
       def table_name(target)
         case target
         when String, Symbol
-          target.to_s
+          return target.to_s unless target.empty?
         when Class
-          unless target < ActiveRecord::Base
-            raise ArgumentError, "expected a table name or ActiveRecord model, got #{target}"
-          end
-
-          target.table_name
-        else
-          raise ArgumentError, "expected a table name or ActiveRecord model, got #{target.inspect}"
+          return model_table_name(target) if target < ActiveRecord::Base
         end
+
+        raise ArgumentError, "expected a table name or ActiveRecord model, got #{target.inspect}"
+      end
+
+      private
+
+      def model_table_name(model)
+        table = model.table_name
+        raise ArgumentError, "#{model} has no table; target a model with a table, or a table name" if table.to_s.empty?
+
+        table
       end
     end
   end

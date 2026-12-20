@@ -57,3 +57,7 @@ end
 class Payment < ActiveRecord::Base
   belongs_to :order
 end
+
+class ApplicationRecord < ActiveRecord::Base
+  self.abstract_class = true
+end
