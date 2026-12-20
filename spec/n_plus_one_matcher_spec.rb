@@ -42,7 +42,7 @@ RSpec.describe RSpec::Query::NPlusOneMatcher do
     expect {
       expect {}.to cause_n_plus_one
     }.to fail_with(<<~MSG.chomp)
-      expected block to cause N+1 queries, but 2 identical queries came from different call stacks
+      expected block to cause N+1 queries, but 2 identical queries came from different call stacks, databases or requests
         - #{posts}  [1]  (posts)
             from app/views/users/index.html.erb:5
         - #{posts}  [2]  (posts)

@@ -207,7 +207,8 @@ module RSpec
       def integer!(count)
         return count if count.is_a?(Integer) && count >= 0
 
-        raise ArgumentError, "count must be a non-negative Integer, got #{count.inspect}"
+        hint = "; for a range, use `between(#{count.inspect})`" if count.is_a?(Range)
+        raise ArgumentError, "count must be a non-negative Integer, got #{count.inspect}#{hint}"
       end
 
       def set_count(count, chain)
