@@ -60,8 +60,10 @@ module RSpec
         walk(sql).first
       end
 
-      # The tables a statement writes: INSERT/MERGE INTO, UPDATE (every table
-      # before SET), DELETE (the FROM list, or mysql's names before FROM) and
+      # The tables a statement writes: INSERT/MERGE INTO, UPDATE (its table, or
+      # in mysql's multi-table form the tables its SET targets name, or every
+      # table before SET when a target is unqualified), DELETE (the FROM list,
+      # or mysql's names before FROM) and
       # TRUNCATE targets, including writes inside CTEs. Tables only read in a
       # subquery, join or USING are left out.
       def write_tables(sql)
@@ -302,6 +304,7 @@ module RSpec
           @write = nil
           @written = []
           @delete_names = [] # mysql DELETE t1, t2 FROM ...: tables or aliases
+          @assign = nil # mysql multi-table UPDATE's SET list: the tables, and the targets' qualifiers
           @aliases = {}
           @last = nil
         end
@@ -310,6 +313,7 @@ module RSpec
         def call
           i = 0
           i = step(i) while i < @tokens.size
+          finish_assign
           written = @written + @delete_names.map { |n| @aliases.fetch(n.downcase, n) }
           [@found, written.uniq]
         end
@@ -337,6 +341,15 @@ module RSpec
               @state = @state == :ref ? nil : :after_table
               return j
             end
+          when :assign
+            # a SET target: t.col names t, a bare col could be any table
+            if name?(tok)
+              name, j = read_name(i)
+              name.include?(".") ? @assign[:qualifiers] << name.rpartition(".").first : @assign[:unqualified] = true
+              @state = nil
+              return j
+            end
+            @assign[:unqualified] = true
           when :index
             # [UNIQUE] INDEX [CONCURRENTLY] [IF NOT EXISTS] [name] ON t
             return transition(i, :named) if word?(tok, "ON")
@@ -428,8 +441,14 @@ module RSpec
             @ctes << [frame.cte, @stack.size] if frame&.cte
             @ctes.reject! { |_, depth| depth > @stack.size } # out of their WITH's scope
             @state = frame&.resume
+            finish_assign if @assign && @stack.size < @assign[:depth]
           elsif punct?(tok, ";")
             @ctes.reject! { |_, depth| depth >= @stack.size }
+            finish_assign
+          elsif @assign && @assign[:depth] == @stack.size && punct?(tok, ",")
+            @state = :assign
+          elsif @assign && @assign[:depth] == @stack.size && word?(tok, "WHERE", "FROM", "ORDER", "LIMIT", "RETURNING")
+            finish_assign
           elsif word?(tok, "REFERENCES") # also in CREATE TABLE's column list
             @state = :ref
           elsif @stack.last&.kind == :expr
@@ -458,7 +477,7 @@ module RSpec
           elsif word?(tok, "TO")
             @state = :ref if after?(i, "RENAME")
           elsif word?(tok, "SET")
-            @write = nil if @write && @write[:depth] == @stack.size
+            set_clause if @write && @write[:depth] == @stack.size
           elsif word?(tok, "USING")
             # DELETE ... USING t, not JOIN ... USING (col)
             @state = :table unless punct?(nxt, "(")
@@ -477,7 +496,30 @@ module RSpec
 
         def start_write(state, until_set: false)
           @state = state
-          @write = { depth: @stack.size, until_set: }
+          @write = { depth: @stack.size, until_set:, from: @written.size }
+        end
+
+        # Ends the write. An UPDATE of several tables (mysql) writes the ones
+        # its SET list names, so hold them back until that list is read.
+        def set_clause
+          tables = @written[@write[:from]..]
+          if @write[:until_set] && tables.size > 1
+            @written.slice!(@write[:from]..)
+            @assign = { depth: @stack.size, tables:, qualifiers: [], unqualified: false }
+            @state = :assign
+          end
+          @write = nil
+        end
+
+        def finish_assign
+          return unless @assign
+
+          tables = @assign[:tables]
+          named = @assign[:qualifiers].map { |q| @aliases.fetch(q.downcase, q) }
+          known = named.all? { |q| tables.any? { |t| t.casecmp?(q) } }
+          narrow = known && named.any? && !@assign[:unqualified]
+          @written.concat(narrow ? tables.select { |t| named.any? { |q| q.casecmp?(t) } } : tables)
+          @assign = nil
         end
 
         def after?(i, *words)

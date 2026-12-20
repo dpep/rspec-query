@@ -62,9 +62,7 @@ RSpec.describe "SQL analysis on #{ActiveRecord::Base.connection.adapter_name}" d
       Comment.insert_all([{ body: "c", post_id: 1 }])
     end.map { |q| RSpec::Query::SQL.write_tables(q.sql) }
 
-    # mysql's UPDATE ... JOIN lists every table before SET
-    update = ActiveRecord::Base.connection.adapter_name.match?(/mysql/i) ? %w[orders users] : %w[orders]
-    expect(writes).to eq [%w[posts], update, %w[comments]]
+    expect(writes).to eq [%w[posts], %w[orders], %w[comments]]
   end
 
   it "has_many through-style join" do

@@ -282,16 +282,25 @@ RSpec.describe RSpec::Query::SQL do
         ["UPDATE `users` SET `users`.`name` = 'z' WHERE `users`.`id` = 1", %w[users]],
         ['UPDATE "orders" SET "total" = ? WHERE ("orders"."id") IN (SELECT "orders"."id" FROM "orders" INNER JOIN "users" ON "users"."id" = "orders"."user_id" WHERE "users"."name" = ?)', %w[orders]],
         ['UPDATE "orders" AS "__active_record_update_alias" SET "total" = ? FROM "orders" INNER JOIN "users" ON "users"."id" = "orders"."user_id" WHERE "orders"."id" = "__active_record_update_alias"."id"', %w[orders]],
-        # mysql: every table before SET, since the SET list decides which are written
-        ["UPDATE `orders` INNER JOIN `users` ON `users`.`id` = `orders`.`user_id` SET `orders`.`total` = 8 WHERE `users`.`name` = 'a'", %w[orders users]],
+        # mysql multi-table: the tables the SET targets name, or every table
+        # before SET when a target is unqualified
+        ["UPDATE `orders` INNER JOIN `users` ON `users`.`id` = `orders`.`user_id` SET `orders`.`total` = 8 WHERE `users`.`name` = 'a'", %w[orders]],
+        ["UPDATE `users` INNER JOIN `posts` ON `posts`.`user_id` = `users`.`id` SET `users`.`name` = 'y' WHERE `posts`.`title` = 'x'", %w[users]],
+        ["UPDATE `posts` INNER JOIN `users` ON `users`.`id` = `posts`.`user_id` SET title = 'z' WHERE `users`.`name` = 'a'", %w[posts users]],
         # hand-written
-        ["UPDATE orders o, users u SET o.total = 0 WHERE o.user_id = u.id", %w[orders users]],
+        ["UPDATE orders o, users u SET o.total = 0 WHERE o.user_id = u.id", %w[orders]],
+        ["UPDATE users u JOIN posts p ON p.user_id = u.id SET u.name = 'y', p.title = 'z'", %w[users posts]],
+        ["UPDATE users u JOIN posts p ON p.user_id = u.id SET u.name = (SELECT MAX(title) FROM posts), u.n = COALESCE(p.n, 1) WHERE p.id = 1", %w[users]],
+        ["UPDATE users u JOIN posts p ON p.user_id = u.id SET u.name = 'y', title = 'z'", %w[users posts]],
+        ["UPDATE users u JOIN posts p ON p.user_id = u.id SET x.name = 'y'", %w[users posts]],
+        ["UPDATE users u JOIN posts p ON p.user_id = u.id SET (u.a, u.b) = (1, 2)", %w[users posts]],
+        ["UPDATE db.users JOIN posts ON 1 = 1 SET db.users.name = 'y'", %w[db.users]],
         ["UPDATE orders SET total = (SELECT COUNT(*) FROM payments)", %w[orders]],
         ["UPDATE orders SET total = p.amount FROM payments p WHERE p.order_id = orders.id", %w[orders]],
         ["UPDATE ONLY orders SET total = 1", %w[orders]],
         ["UPDATE OR IGNORE orders SET total = 1", %w[orders]],
         ["UPDATE LOW_PRIORITY IGNORE orders SET total = 1", %w[orders]],
-        ["UPDATE (orders JOIN users ON users.id = orders.user_id) SET orders.total = 0", %w[orders users]],
+        ["UPDATE (orders JOIN users ON users.id = orders.user_id) SET orders.total = 0", %w[orders]],
         ["DELETE FROM (orders) WHERE id IN (SELECT order_id FROM payments)", %w[orders]],
       ],
       "deletes" => [
