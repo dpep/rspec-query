@@ -3,12 +3,333 @@ rspec-query
 ![Gem](https://img.shields.io/gem/dt/rspec-query?style=plastic)
 [![codecov](https://codecov.io/gh/dpep/rspec-query/branch/main/graph/badge.svg)](https://codecov.io/gh/dpep/rspec-query)
 
-...
 
+RSpec matchers for ActiveRecord queries: which tables a block touches, how often, and whether it has an N+1.
 
 ```ruby
-require "rspec-query"
+require "rspec/query"
+
+expect { User.first }.to query(User).once
+expect { checkout }.to only_query(:users, :orders, :payments)
+expect { checkout }.to write_to_database(orders: 2, payments: 1)
+expect { get :index }.not_to cause_n_plus_one
 ```
+
+Each matcher records the queries its block makes, reads the tables out of the
+SQL, and on failure lists every query with its binds, tables and call site.
+There's nothing to set up or tear down.
+
+
+## query
+
+```ruby
+expect { User.first }.to query      # at least one query
+expect { user.name }.not_to query   # no queries at all
+```
+
+Give it targets to say what was queried. A target is a table name, a model, or
+a `Regexp` matched against the SQL:
+
+```ruby
+expect { checkout }.to query(:users)      # Symbol or String
+expect { checkout }.to query(Order)       # the model's table_name
+expect { dashboard }.to query(/COUNT\(/)  # any query whose SQL matches
+```
+
+With several targets, `to` needs each of them and `not_to` needs none of them,
+the same as RSpec's `include`:
+
+```ruby
+expect { checkout }.to query(:users, Order)
+expect { checkout }.not_to query(:posts, :comments)
+```
+
+A query touches every table it names, so `Order.joins(:user)` counts for both
+`orders` and `users`. Tables are read from the SQL with a tokenizer, not a full
+parser. It reads what ActiveRecord generates on sqlite, postgres and mysql
+(joins, subqueries, CTEs, schema-qualified names), and hand-written SQL is best
+effort. The failure listing shows each query's tables, so a misread is easy to
+spot.
+
+
+## Counts
+
+```ruby
+expect { User.first }.to query.once
+expect { checkout }.to query(Order).twice
+expect { checkout }.to query(:payments).exactly(1).times
+expect { checkout }.to query.at_most(4).times
+expect { dashboard }.to query(:orders).at_least(1).times
+```
+
+A count chain takes one target, or none to count every query. For several
+targets, put the counts in a hash. A count is an Integer or a Range:
+
+```ruby
+expect { checkout }.to query(users: 1, Order => 2)
+expect { dashboard }.to query(orders: 1..3, /COUNT\(/ => 1)
+expect { checkout }.to query(:users, payments: 1)  # a bare target means "at least once"
+```
+
+
+## only_query
+
+`query` means "at least these": the block can touch other tables too.
+`only_query` means "only these": it also fails if any query touches a table you
+didn't list.
+
+```ruby
+expect { checkout }.to query(:users)  # passes, though checkout writes orders and payments
+expect { checkout }.to only_query(:users, :orders, :payments)
+expect { checkout }.to only_query(users: 1, orders: 2, payments: 1)  # every query, accounted for
+```
+
+It takes the same targets and counts as `query`. To allow a table without
+requiring it, give it `0..`. A `Regexp` target allows the queries it matches,
+whatever they touch, and a query with no tables (`SELECT 1`) is always allowed.
+
+```ruby
+expect { checkout }.to only_query(:users, :orders, payments: 0..)
+```
+
+`not_to only_query` raises, since it can't tell "skipped a listed table" from
+"touched another one". Say which you mean with `not_to query(:other_table)`.
+
+
+## write_to_database
+
+Like `query`, counting only inserts, updates and deletes. Reads in the block are
+ignored.
+
+```ruby
+expect { user.orders.to_a }.not_to write_to_database
+expect { checkout }.to write_to_database(orders: 2, payments: 1)
+expect { checkout }.not_to write_to_database(:users)
+```
+
+
+## Narrowing with matching
+
+`.matching` keeps only the queries whose SQL matches, then applies the targets
+and counts to what's left. That covers the compound case, "queries `orders`
+*with* this SQL":
+
+```ruby
+expect { dashboard }.to query(:orders).matching(/status/).once
+expect { checkout }.to write_to_database(:orders).matching(/UPDATE/).once
+expect { checkout }.not_to query.matching("DELETE")  # a String matches as a substring
+```
+
+A `Regexp` target is different: it's one more thing that must be queried, and
+it can be satisfied by a different query than the tables are.
+
+```ruby
+# some query touches orders, and some query counts something
+expect { dashboard }.to query(:orders, /COUNT\(/)
+
+# but no single query does both
+expect { dashboard }.not_to query(:orders).matching(/COUNT\(/)
+```
+
+`only_query` doesn't take `.matching`; list a `Regexp` target to allow those
+queries instead.
+
+
+## Failure messages
+
+Every failure lists all the queries the block made, marking the ones behind the
+failure with `*`. With several targets or `only_query`, a per-target summary
+comes first.
+
+```ruby
+expect { checkout }.to only_query(users: 1, orders: 1)
+```
+
+```
+expected block to only query "users" exactly 1 time and "orders" exactly 1 time
+  users: 1 (ok)
+  orders: 2 (expected exactly 1 time)
+  payments: 1 (not listed)
+  - SELECT "users".* FROM "users" WHERE "users"."id" = ? LIMIT ?  [1, 1]  (users)
+      from app/services/checkout.rb:3
+  * INSERT INTO "orders" ("user_id", "total") VALUES (?, ?) RETURNING "id"  [1, 10]  (orders)
+      from app/services/checkout.rb:4
+  * INSERT INTO "payments" ("order_id", "amount") VALUES (?, ?) RETURNING "id"  [1, 10]  (payments)
+      from app/services/checkout.rb:5
+  * UPDATE "orders" SET "status" = ? WHERE "orders"."id" = ?  ["paid", 1]  (orders)
+      from app/services/checkout.rb:6
+```
+
+Each entry shows the SQL, its binds, the tables it touched, and the nearest
+line of your code that ran it.
+
+
+## Negation
+
+`not_to` doesn't take a count or a hash, and raises if given one: it's unclear
+whether `not_to query(:users).once` means "never" or "any number but one". Say
+the count you expect instead:
+
+```ruby
+expect { checkout }.to query(:users).once
+expect { user.name }.not_to query(:users)
+```
+
+
+## cause_n_plus_one
+
+```ruby
+expect { User.all.each { |user| user.posts.to_a } }.not_to cause_n_plus_one
+```
+
+```
+expected block not to cause N+1 queries, but found 1:
+  2x SELECT "posts".* FROM "posts" WHERE "posts"."user_id" = ?
+      from spec/users_spec.rb:137
+```
+
+An N+1 is the same read, repeated from the same call stack: two or more SELECTs
+whose SQL is identical once values are replaced with `?`, issued from identical
+lines of your code. That's what a loop over an unloaded association does. The
+same lookup on two different lines isn't one, and neither are writes, which are
+often repeated on purpose. Preload, and it passes:
+
+```ruby
+expect { User.includes(:posts).each { |user| user.posts.to_a } }.not_to cause_n_plus_one
+```
+
+Narrow it with `.on`, to N+1s that touch the given tables or models or match
+the given patterns, and with `.matching`:
+
+```ruby
+expect { get :index }.not_to cause_n_plus_one.on(:comments)
+expect { get :index }.not_to cause_n_plus_one.on(Post).matching(/user_id/)
+```
+
+`to cause_n_plus_one` pins a known N+1, so you hear about it when someone fixes
+it:
+
+```ruby
+expect { User.all.each { |user| user.posts.to_a } }.to cause_n_plus_one.on(Post)
+```
+
+
+## capture_queries
+
+For assertions the matchers don't cover, `capture_queries` runs a block and
+returns its queries:
+
+```ruby
+queries = capture_queries { checkout }
+
+expect(queries.tables).to contain_exactly("users", "orders", "payments")
+expect(queries.writes.touching(Order).size).to eq 2
+expect(queries.map(&:sql)).to include(a_string_starting_with("UPDATE"))
+expect(queries).to include(an_object_having_attributes(operation: :insert, tables: ["payments"]))
+```
+
+The collection is `Enumerable`, and its narrowing methods return another
+collection, so they chain.
+
+| method | returns |
+|---|---|
+| `tables` | every table touched, as Strings |
+| `reads`, `writes` | SELECTs; INSERTs, UPDATEs and DELETEs |
+| `touching(target)` | queries on a table or model |
+| `matching(pattern)` | queries whose SQL matches a Regexp or contains a String |
+| `n_plus_ones` | one collection per N+1 |
+
+Each query has `sql`, `binds`, `name` (`"User Load"`), `operation` (`:select`,
+`:insert`, `:update`, `:delete` or `:other`), `tables`, `fingerprint` (the SQL
+with values replaced by `?`), `backtrace` and `source` (its first line), plus
+`read?`, `write?` and `cached?`. A failing expectation on the collection prints
+the same listing as the matchers.
+
+
+## Ignored queries
+
+Some queries aren't really the block's, so they don't count:
+
+| entry | ignores |
+|---|---|
+| `:schema` | ActiveRecord's schema lookups |
+| `:transaction` | BEGIN, COMMIT, ROLLBACK and savepoints |
+| `:cached` | query-cache hits, which never reach the database |
+
+`RSpec::Query.ignore` is that list. Add a `Regexp` to ignore app noise, or
+remove an entry to count it:
+
+```ruby
+# spec/spec_helper.rb
+RSpec::Query.ignore << /pg_try_advisory_lock/
+RSpec::Query.ignore.delete(:cached)
+```
+
+The list is global, so change it in `spec_helper.rb`. A change made inside one
+example sticks for every example after it.
+
+
+## make_queries
+
+`make_queries` is an alias for `query`, for example groups that already define
+`query`:
+
+```ruby
+RSpec.describe SearchQuery do
+  let(:query) { SearchQuery.new("ada") }
+
+  it "reads users once" do
+    expect { query.results }.to make_queries(users: 1)
+  end
+end
+```
+
+A `let(:query)`, `subject(:query)` or `def query` shadows the matcher. You'll see
+`wrong number of arguments (given 1, expected 0)`, or, with no arguments, an
+error that starts "You must pass an argument rather than a block". Switch to
+`make_queries` in that group.
+
+
+## Compared with
+
+rspec-query builds on a lot of good work. Features below are as each project's
+README describes them, as of 2026-12; a dash means the README doesn't offer it.
+
+| | framework | counts | tables or models | SQL pattern | writes | N+1 |
+|---|---|---|---|---|---|---|
+| rspec-query | RSpec | exact, range | yes | yes | yes | same call stack |
+| [db-query-matchers](https://github.com/sds/db-query-matchers) | RSpec | exact, range | – | yes | yes | – |
+| [rspec-sqlimit](https://github.com/nepalez/rspec-sqlimit) | RSpec | upper bound | – | yes | – | – |
+| [rspec-activerecord-expectations](https://github.com/jmmastey/rspec-activerecord-expectations) | RSpec | bounds, by query type | – | – | by query type | repeated loads of a model |
+| [rspec-sql](https://github.com/openfoodfoundation/rspec-sql) | RSpec | exact, by operation and table | yes | – | by operation | – |
+| [Rails QueryAssertions](https://api.rubyonrails.org/classes/ActiveRecord/Assertions/QueryAssertions.html) | Minitest | exact, or at least one | – | yes | – | – |
+| [n_plus_one_control](https://github.com/palkan/n_plus_one_control) | both | constant or linear growth | – | yes | – | scaling runs |
+| [Prosopite](https://github.com/charkost/prosopite) | both | – | – | – | – | same call stack |
+| [Bullet](https://github.com/flyerhzm/bullet) | any | – | – | – | – | eager-loading analysis |
+
+- **db-query-matchers** counts a block's queries with
+  `make_database_queries(count: 1..3)`, filters them with `matching:`, and picks
+  out writes with `manipulative:`. `make_queries` echoes its name.
+- **rspec-sqlimit** prints every query on failure and marks the ones that
+  counted. rspec-query's failure listing is that idea.
+- **rspec-activerecord-expectations** counts by query type and has transaction
+  matchers (`commit_a_transaction`), which rspec-query doesn't. Its
+  `repeatedly_load` catches N+1s by model.
+- **rspec-sql** asserts a summary of queries by operation and table, the closest
+  idea to table targets. It's AGPL-licensed; rspec-query is MIT.
+- **Rails' QueryAssertions** (`assert_queries_count`, `assert_queries_match`,
+  Rails 7.2 and later) cover the basics with nothing to install. On Minitest,
+  use them. rspec-query materializes pending transactions before the block the
+  same way they do.
+- **n_plus_one_control** runs a block at several data sizes and checks the query
+  count stays flat. That catches N+1s a single run can miss, and it's the better
+  tool when data volume is the question.
+- **Prosopite** finds N+1s as the same query fingerprint from the same call
+  stack; `cause_n_plus_one` uses that rule. It also offers an RSpec matcher,
+  suite-wide scanning, allow lists and a todo file, so reach for it to scan a
+  whole suite.
+- **Bullet** watches requests in development and tests, and also flags unused
+  eager loading and missing counter caches, which rspec-query doesn't look for.
 
 
 ----
@@ -16,7 +337,9 @@ require "rspec-query"
 
 ```ruby
 # Gemfile
-gem "rspec-query"
+group :test do
+  gem "rspec-query"
+end
 ```
 
 or
@@ -24,3 +347,15 @@ or
 ```
 gem install rspec-query
 ```
+
+
+## Contributing
+
+Yes please  :)
+
+1. Fork it
+1. Create your feature branch (`git checkout -b my-feature`)
+1. Ensure the tests pass (`bundle exec rspec`)
+1. Commit your changes (`git commit -am 'awesome new feature'`)
+1. Push your branch (`git push origin my-feature`)
+1. Create a Pull Request
