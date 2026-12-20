@@ -23,6 +23,18 @@ module RSpec
         Queries.new(@queries.select { |q| q.tables.include?(table) })
       end
 
+      # A Regexp, or a String matched as a substring of the SQL.
+      def matching(pattern)
+        matches =
+          case pattern
+          when Regexp then ->(sql) { pattern.match?(sql) }
+          when String then ->(sql) { sql.include?(pattern) }
+          else raise ArgumentError, "expected a Regexp or String, got #{pattern.inspect}"
+          end
+
+        Queries.new(@queries.select { |q| matches.call(q.sql) })
+      end
+
       # One Queries per N+1: reads repeated from an identical call stack.
       def n_plus_ones
         reads.group_by { |q| [q.fingerprint, q.backtrace] }

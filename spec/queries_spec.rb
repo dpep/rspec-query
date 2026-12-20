@@ -16,6 +16,22 @@ RSpec.describe RSpec::Query::Queries do
     expect(queries.reads.touching(:users)).to be_a(described_class)
   end
 
+  describe "#matching" do
+    it "narrows by a Regexp on the SQL" do
+      expect(queries.matching(/\AINSERT/).to_a).to eq [insert_order]
+      expect(queries.reads.matching(/JOIN/)).to be_a(described_class)
+    end
+
+    it "narrows by a literal substring, not a pattern" do
+      expect(queries.matching('JOIN "users"').to_a).to eq [select_orders]
+      expect(queries.matching("SELECT .")).to be_empty
+    end
+
+    it "rejects anything else" do
+      expect { queries.matching(:users) }.to raise_error(ArgumentError, /got :users/)
+    end
+  end
+
   it "lists unique tables" do
     expect(queries.tables).to eq %w[users orders]
   end
