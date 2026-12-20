@@ -35,7 +35,7 @@ module RSpec
       def writes = Queries.new(@queries.select(&:write?), writes: true)
 
       def touching(target)
-        table = RSpec::Query.table_name(target)
+        table = RSpec::Query.table(target)
         narrow(@queries.select { |q| q.touches?(table, writes: @writes) })
       end
 
@@ -55,9 +55,10 @@ module RSpec
         ["#<RSpec::Query::Queries size=#{size}>", (Formatter.list(self) unless empty?)].compact.join("\n")
       end
 
-      # One Queries per N+1: identical reads from one call stack, two or more times.
+      # One Queries per N+1: identical reads from one call stack on one database,
+      # two or more times, within one executor run (a request or job) when made in one.
       def n_plus_ones
-        reads.group_by { |q| [q.fingerprint, q.call_stack] }
+        reads.group_by { |q| [q.fingerprint, q.call_stack, q.database, q.run] }
           .values
           .select { |group| group.size > 1 }
           .map { |group| Queries.new(group) }

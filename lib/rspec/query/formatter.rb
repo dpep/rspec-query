@@ -9,10 +9,21 @@ module RSpec
       #   * SELECT "users".* FROM "users" WHERE "users"."id" = ?  [1]  (users)
       #       from app/models/user.rb:12
       def list(queries, marked: [])
+        databases = several_databases?
         queries.map do |query|
           marker = marked.include?(query) ? "*" : "-"
-          entry("  #{marker} #{line(query)}", query.backtrace.first(1))
+          entry("  #{marker} #{line(query, databases:)}", query.backtrace.first(1))
         end.join("\n")
+      end
+
+      # Databases are named only in an app with more than one.
+      def several_databases?
+        ActiveRecord::Base.connection_handler.connection_pool_list(:all).map { |pool| pool.db_config.name }.uniq.size > 1
+      end
+
+      # "audits @animals" when databases are named.
+      def with_database(text, query, databases)
+        databases && query.database ? "#{text} @#{query.database}" : text
       end
 
       # An N+1 group: its size, the shared fingerprint and the full call site.
@@ -21,10 +32,11 @@ module RSpec
         entry("  #{queries.size}x #{first.fingerprint}", first.call_stack)
       end
 
-      def line(query)
+      def line(query, databases: false)
         parts = [query.sql]
         parts << query.binds.inspect if query.binds.any?
-        parts << (query.tables.empty? ? "(no tables)" : "(#{query.tables.join(", ")})")
+        parts << "(#{with_database(query.tables.empty? ? "no tables" : query.tables.join(", "), query, databases)})"
+        parts << "(other thread)" if query.thread != Thread.current
         parts.join("  ")
       end
 

@@ -26,6 +26,7 @@ nothing else) and `write_to_database(...)` (writes).
 expect { cache.fetch(:user) }.not_to query
 expect { User.first }.to query.once
 expect { report.run }.to query.at_most(5).times
+expect { report.run }.to query.between(2, 3).times
 
 # at least these: a table (String or Symbol), a model, or a Regexp over the SQL
 expect { checkout }.to query(Order).twice
@@ -58,7 +59,8 @@ expect(queries.writes.touching(:orders).size).to eq 1
 A target normalizes to a **key**: a table name, or a `Regexp` kept as a pattern.
 
 - A String or Symbol is a table name (`to_s`).
-- A model is its `table_name`. A model with no table (an abstract class) raises,
+- A model is its `table_name`, on its own database: any database its class
+  connects to, in any role or shard. A model with no table (an abstract class) raises,
   and so does an STI subclass that shares its base class's table: the STI type
   is a bind, so a query on `Car` looks exactly like one on `Truck`. The error
   names the table to use instead.
@@ -66,8 +68,9 @@ A target normalizes to a **key**: a table name, or a `Regexp` kept as a pattern.
   tags can't satisfy it.
 - Anything else raises `ArgumentError`.
 
-Table names go through `RSpec::Query.table_name(target)`, which
-`Queries#touching` also uses. Every table comparison goes through
+Table targets normalize through `RSpec::Query.table(target)` to a `Table`
+(a name, and a model's databases or nil for any), which `Queries#touching` and
+`Query#touches?` also use. Every table comparison goes through
 `RSpec::Query.same_table?`: names match when they're equal, or when one side is
 schema-qualified and its last segment equals the other's bare name. Two
 different schemas never match.
@@ -113,7 +116,8 @@ It's a sibling, not `query(...).only`:
 ### Chains
 
 `once`, `twice`, `exactly(n)`, `at_least(n)`, `at_most(n)` and `times` (sugar)
-follow rspec-notifications. Counts are non-negative Integers. A count chain
+follow rspec-notifications; `between(min, max)` is the range, as
+`query(users: min..max)` is in the hash. Counts are non-negative Integers. A count chain
 applies with no target (all queries) or one target. With more targets, or a
 hash, it raises and suggests the hash.
 
@@ -124,8 +128,7 @@ hash, it raises and suggests the hash.
 **Each chain is used once.** A second count, a second `.matching`, or a second
 `.on` would silently replace the first, so each raises and says what to write:
 
-- two counts forming a range: the hash form (`query(users: 3..5)`), or with no
-  target, `capture_queries { ... }.size` and `be_between`
+- two counts forming a range: `between(min, max)`
 - two counts meeting at one number: `exactly(n)`
 - two counts bounding the same side: the stricter one
 - two counts that can't both hold: one count
@@ -210,7 +213,7 @@ propagates.
 - **A `model` field.** Derivable from `name` ("User Load"), and a second
   vocabulary for what `tables` already says.
 - **`duration`.** Timing inside a test suite is noise.
-- **A connection field and per-database filtering.** See Multiple databases.
+- **A role or shard field.** See Multiple databases.
 - **Scaling runs in the style of n_plus_one_control.** A different technique
   with its own setup DSL.
 - **Counting `load_async` work that runs on an executor inside the block.**
@@ -232,6 +235,9 @@ propagates.
 | `write_tables` | `SQL.write_tables(sql)`: the tables the statement writes |
 | `fingerprint` | `SQL.fingerprint(sql)`: normalized SQL, readable in failures |
 | `backtrace` | app frames only, cleaned (see Call site) |
+| `database` | `payload[:connection].pool.db_config.name` ("primary", "animals"); nil when the payload has no connection |
+| `thread` | the `Thread` that ran it |
+| `run` | the Rails executor run (one request or job) it ran in, as an id; nil outside one (see N+1 rule) |
 
 Methods:
 
@@ -241,8 +247,8 @@ Methods:
   neither.
 - `cached?`, `source` (`backtrace.first`).
 - `call_stack` is `backtrace.uniq`; the N+1 rule groups on it.
-- `touches?(table, writes:)` compares against `tables`, or `write_tables` for
-  writes, through `same_table?`.
+- `touches?(target, writes:)` compares against `tables`, or `write_tables` for
+  writes, through `same_table?`, and for a model checks the database too.
 
 `RSpec::Query::Query` stutters, but the concept is "a query". One name per
 concept beats a synonym.
@@ -272,9 +278,14 @@ tables written. `n_plus_ones` returns an Array of `Queries`, one per N+1 group.
 2. **Subscribe** to `sql.active_record` for the block. The subscription is
    global, so queries from other threads (a Capybara server) are captured too,
    as in Rails' assertions. Appends go through a Mutex.
-3. **Record.** The callback runs on the querying thread, so it reads `caller`
-   there. It drops ignored payloads before building a `Query`, so noise is never
-   parsed.
+3. **Record.** The callback runs on the querying thread, so it reads `caller`,
+   the thread and the executor run there. It drops ignored payloads before
+   building a `Query`, so noise is never parsed.
+
+Capturing every thread is on purpose: a Capybara server's queries must count.
+The cost is that a leftover thread (an `:async` job from the previous example)
+counts too, so the listing marks every query from a thread other than the
+current one `(other thread)`. Counting doesn't change.
 
 **`load_async`** results are instrumented through `FutureResult::EventBuffer`
 and flushed on the thread that consumes them. A query counts in the block that
@@ -393,9 +404,10 @@ Every failure lists each query with its tables, so a misread shows up as
 
 ## N+1 rule
 
-Identical reads from the same call stack, two or more times, are an N+1.
-`Queries#n_plus_ones` groups the reads by `[fingerprint, call_stack]` and keeps
-every group of 2 or more.
+Identical reads from the same call stack on the same database, two or more
+times, within one request or job, are an N+1. `Queries#n_plus_ones` groups the
+reads by `[fingerprint, call_stack, database, run]` and keeps every group of 2
+or more.
 
 - **The whole de-recursed stack, not the first frame.** Every loop iteration has
   the same stack, so the whole stack loses no detections and stops two callers
@@ -413,6 +425,18 @@ every group of 2 or more.
   false positive the stack key doesn't prevent.
 - **Queries issued from the example count** (`2.times { User.find(1) }`),
   because spec frames are app frames.
+- **One request or job at a time.** A server thread's stack has no spec frames,
+  so a layout query on two page loads would share a stack. `run` keeps them
+  apart: it's the active `ActiveSupport::Executor` run, which Rails starts per
+  request (`ActionDispatch::Executor`) and per job (ActiveJob wraps `perform`
+  in the reloader, which runs inside the executor). It's read from each
+  executor subclass's `active_key` in `IsolatedExecutionState`, the same on AR
+  7.1 through 8.1, and needs no Rails. A reloader run isn't a unit of its own,
+  so `perform_now` inside a request stays in the request's run.
+- **Outside a run, threads aren't kept apart.** Work fanned out over plain
+  threads repeats one stack per thread, and that's an N+1. Keying on the
+  thread would miss it, and wouldn't separate requests anyway: a server reuses
+  its threads.
 
 ## Failure messages
 
@@ -429,6 +453,10 @@ expected block to only query "users" exactly 1 time and "orders" exactly 2 times
   ...listing, with the orders and payments queries marked...
 ```
 
+In an app with more than one database, each line names its database after the
+tables: `(audits @animals)`. A single-database app never sees it. A query from
+another thread ends `(other thread)`.
+
 N+1 groups show their cleaned backtrace. When the block made no queries, the
 message ends `..., but no queries were made`. Listings aren't truncated: a
 failure is exactly when you need them.
@@ -436,9 +464,26 @@ failure is exactly when you need them.
 ## Multiple databases
 
 Queries are captured on every connection: `sql.active_record` is global, and
-materialization covers every pool with a leased connection. There's no
-per-database filter. Table names already tell most databases apart, and the
-payload's `connection` can become a field without changing anything else.
+materialization covers every pool with a leased connection. Each query records
+its `database`, the name of its pool's db config.
+
+- **A model matches only its own database.** Its databases are every pool its
+  `connection_specification_name` has, across roles and shards, so a replica
+  read or a shard's query still matches the model, while a same-named table in
+  another database doesn't. A table name or Symbol matches any database.
+- **N+1 groups are per database**, so one loop over two databases isn't one.
+- **The listing names each query's database in an app with more than one**
+  (more than one db config name across its pools). Naming it only when a block
+  spans databases would hide it when a model target misses because the block's
+  one query ran on the other database. Naming it always would add `@primary` to
+  every line of every single-database app.
+- **No role or shard field.** Under transactional fixtures, the default in
+  rspec-rails, the test setup points every role at the writer's pool, so a
+  replica read runs on the writer and reports its role and database. The role
+  the code asked for lives on whichever class called `connected_to`, which the
+  payload doesn't say. A role field would read `:writing` for replica reads in
+  the default setup. Shards keep their own pools under fixtures, so `database`
+  already tells them apart.
 
 ## Tests
 

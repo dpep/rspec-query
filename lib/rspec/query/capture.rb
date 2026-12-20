@@ -1,4 +1,5 @@
 require "active_support/backtrace_cleaner"
+require "active_support/executor"
 require "concurrent/map"
 require "pathname"
 
@@ -44,7 +45,7 @@ module RSpec
         callback = lambda do |*, payload|
           next if ignored?(payload, ignore)
 
-          query = Query.from_payload(payload, backtrace:)
+          query = Query.from_payload(payload, backtrace:, run: executor_run)
           mutex.synchronize { queries << query }
         end
 
@@ -58,6 +59,16 @@ module RSpec
         ActiveRecord::Base.connection_handler.connection_pool_list(:all).each do |pool|
           pool.active_connection?&.materialize_transactions
         end
+      end
+
+      # The Rails executor run (one request or job) this thread is in, as an id.
+      # Rails.application.executor is a subclass made per app.
+      def executor_run
+        ActiveSupport::Executor.subclasses.each do |executor|
+          run = ActiveSupport::IsolatedExecutionState[executor.active_key]
+          return run.object_id if run
+        end
+        nil
       end
 
       # "path:line" for each app frame, nearest first. Labels are dropped: their

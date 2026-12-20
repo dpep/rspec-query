@@ -11,6 +11,21 @@ require_relative "query/matchers"
 
 module RSpec
   module Query
+    # What a table target matches: a table name and, for a model, the databases
+    # its class connects to (any role or shard). nil databases: any database.
+    Table = Data.define(:name, :databases) do
+      def inspect = name.inspect
+      def to_s = name
+
+      # A query with no recorded database could be on any.
+      def database?(database) = databases.nil? || database.nil? || databases.include?(database)
+
+      # Whether one query could match both.
+      def overlaps?(other)
+        other.is_a?(Table) && name == other.name && (databases.nil? || other.databases.nil? || databases == other.databases)
+      end
+    end
+
     @ignore = %i[schema transaction cached]
 
     class << self
@@ -20,6 +35,13 @@ module RSpec
 
       def capture(&block)
         Capture.call(&block)
+      end
+
+      # A Table, from a String or Symbol table name, a model class, or a Table.
+      def table(target)
+        return target if target.is_a?(Table)
+
+        Table.new(name: table_name(target), databases: (model_databases(target) if target.is_a?(Class)))
       end
 
       # A String or Symbol table name, or an ActiveRecord model class.
@@ -46,6 +68,15 @@ module RSpec
       end
 
       private
+
+      # The database names a model's class connects to, across every role and shard.
+      def model_databases(model)
+        handler = ActiveRecord::Base.connection_handler
+        names = handler.connection_pool_list(:all).map { |pool| [pool.role, pool.shard] }.uniq.filter_map do |role, shard|
+          handler.retrieve_connection_pool(model.connection_specification_name, role:, shard:)&.db_config&.name
+        end
+        names.uniq.presence
+      end
 
       def model_table_name(model)
         table = model.table_name
