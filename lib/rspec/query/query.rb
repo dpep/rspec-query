@@ -24,6 +24,10 @@ module RSpec
       def write? = %i[insert update delete].include?(operation)
       def source = backtrace.first
 
+      # The backtrace with re-entered lines dropped, so each level of a recursion
+      # (and each repeat of a one-line block) shares one call stack.
+      def call_stack = backtrace.uniq
+
       def touches?(table) = tables.any? { |t| RSpec::Query.same_table?(table, t) }
     end
   end

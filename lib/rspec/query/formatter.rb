@@ -18,8 +18,7 @@ module RSpec
       # An N+1 group: its size, the shared fingerprint and the full call site.
       def group(queries)
         first = queries.first
-        # Blocks on one line yield repeated frames, since frames carry no labels.
-        entry("  #{queries.size}x #{first.fingerprint}", first.backtrace.chunk_while { |a, b| a == b }.map(&:first))
+        entry("  #{queries.size}x #{first.fingerprint}", first.call_stack)
       end
 
       def line(query)

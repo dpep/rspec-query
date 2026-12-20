@@ -55,7 +55,7 @@ module RSpec
       def failure_message
         head = "expected block to #{description}"
         return "#{head}, but no queries were made" if @queries.empty?
-        return "#{head}, but no query repeated\n#{Formatter.list(@queries)}" if @all_groups.empty?
+        return "#{head}, but #{no_repeats}\n#{Formatter.list(@queries)}" if @all_groups.empty?
 
         "#{head}, but found #{@all_groups.size} elsewhere:\n#{groups(@all_groups)}"
       end
@@ -71,6 +71,14 @@ module RSpec
         return false if @pattern && group.matching(@pattern).empty?
 
         true
+      end
+
+      # The listing shows repeats; say why they didn't count.
+      def no_repeats
+        repeated = @queries.reads.group_by(&:fingerprint).values.select { |group| group.size > 1 }.sum(&:size)
+        return "no query repeated" if repeated.zero?
+
+        "#{repeated} identical queries came from different call stacks"
       end
 
       def groups(groups)

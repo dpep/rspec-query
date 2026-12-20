@@ -37,6 +37,20 @@ RSpec.describe RSpec::Query::NPlusOneMatcher do
     MSG
   end
 
+  it "says so when identical queries came from different call stacks" do
+    stub_capture(post_query, build_query(posts, binds: [2], backtrace: ["app/models/user.rb:3"]), users)
+    expect {
+      expect {}.to cause_n_plus_one
+    }.to fail_with(<<~MSG.chomp)
+      expected block to cause N+1 queries, but 2 identical queries came from different call stacks
+        - #{posts}  [1]  (posts)
+            from app/views/users/index.html.erb:5
+        - #{posts}  [2]  (posts)
+            from app/models/user.rb:3
+        - SELECT "users".* FROM "users"  (users)
+    MSG
+  end
+
   it "says so when no queries were made" do
     stub_capture
     expect {

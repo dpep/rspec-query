@@ -78,6 +78,32 @@ RSpec.describe RSpec::Query::Queries do
       expect(queries.n_plus_ones).to be_empty
     end
 
+    describe "through recursion, whose stack grows each level" do
+      def load_chain(depth)
+        User.where(id: 1).first
+        load_chain(depth - 1) if depth > 0
+      end
+
+      def ping(depth)
+        User.where(id: 1).first
+        pong(depth - 1) if depth > 0
+      end
+
+      def pong(depth)
+        ping(depth)
+      end
+
+      it "groups the levels whose stacks differ only by re-entered lines" do
+        queries = RSpec::Query.capture { load_chain(4) }
+        expect(queries.n_plus_ones.map(&:size)).to eq [4]
+      end
+
+      it "groups mutual recursion too" do
+        queries = RSpec::Query.capture { ping(4) }
+        expect(queries.n_plus_ones.map(&:size)).to eq [4]
+      end
+    end
+
     it "groups queries without app frames by fingerprint alone" do
       queries = described_class.new(Array.new(2) { query('SELECT * FROM "users"', backtrace: []) })
 
