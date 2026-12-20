@@ -309,6 +309,9 @@ RSpec.describe RSpec::Query::SQL do
         ["UPDATE LOW_PRIORITY IGNORE orders SET total = 1", %w[orders]],
         ["UPDATE (orders JOIN users ON users.id = orders.user_id) SET orders.total = 0", %w[orders]],
         ["DELETE FROM (orders) WHERE id IN (SELECT order_id FROM payments)", %w[orders]],
+        # a SET target's alias names the table bound to it at the UPDATE's level
+        ["UPDATE orders JOIN (SELECT id FROM orders p) s ON s.id = orders.id JOIN payments p ON p.order_id = orders.id SET p.amount = 0", %w[payments]],
+        ["UPDATE (orders o JOIN users u ON u.id = o.user_id) SET o.total = 0", %w[orders]],
       ],
       "deletes" => [
         ['DELETE FROM "payments" WHERE "payments"."amount" = ?', %w[payments]],
@@ -320,6 +323,7 @@ RSpec.describe RSpec::Query::SQL do
         ["DELETE FROM payments USING orders WHERE orders.id = payments.order_id", %w[payments]],
         ["DELETE FROM ONLY payments WHERE amount = 0", %w[payments]],
         ["DELETE FROM t1, t2 USING t1 JOIN t2 JOIN t3 WHERE t1.id = t2.id", %w[t1 t2]],
+        ["DELETE p FROM (SELECT id FROM orders p) s JOIN payments p ON p.id = s.id", %w[payments]],
       ],
       "truncate" => [
         ['TRUNCATE TABLE "tags"', %w[tags]],

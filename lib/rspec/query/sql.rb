@@ -334,9 +334,9 @@ module RSpec
           # runs until SET (UPDATE) or until its table list ends
           @write = nil
           @written = []
-          @delete_names = [] # mysql DELETE t1, t2 FROM ...: tables or aliases
+          @delete_names = [] # mysql DELETE t1, t2 FROM ...: [table or alias, query level]
           @assign = nil # mysql multi-table UPDATE's SET list: the tables, and the targets' qualifiers
-          @aliases = {}
+          @aliases = {} # [query level, alias] => table
           @last = nil
         end
 
@@ -345,7 +345,7 @@ module RSpec
           i = 0
           i = step(i) while i < @tokens.size
           finish_assign
-          written = @written + @delete_names.map { |n| @aliases.fetch(n.downcase, n) }
+          written = @written + @delete_names.map { |n, lvl| @aliases.fetch([lvl, n.downcase], n) }
           [@found, written.uniq]
         end
 
@@ -397,7 +397,7 @@ module RSpec
 
             if name?(tok)
               name, j = read_name(i)
-              @delete_names << name
+              @delete_names << [name, level]
               return j
             end
           when :table
@@ -536,7 +536,7 @@ module RSpec
           tables = @written[@write[:from]..]
           if @write[:until_set] && tables.size > 1
             @written.slice!(@write[:from]..)
-            @assign = { depth: @stack.size, tables:, qualifiers: [], unqualified: false }
+            @assign = { depth: @stack.size, level:, tables:, qualifiers: [], unqualified: false }
             @state = :assign
           end
           @write = nil
@@ -546,7 +546,7 @@ module RSpec
           return unless @assign
 
           tables = @assign[:tables]
-          named = @assign[:qualifiers].map { |q| @aliases.fetch(q.downcase, q) }
+          named = @assign[:qualifiers].map { |q| @aliases.fetch([@assign[:level], q.downcase], q) }
           known = named.all? { |q| tables.any? { |t| t.casecmp?(q) } }
           narrow = known && named.any? && !@assign[:unqualified]
           @written.concat(narrow ? tables.select { |t| named.any? { |q| q.casecmp?(t) } } : tables)
@@ -559,8 +559,13 @@ module RSpec
 
         # AS x or a bare x after a table
         def alias!(i)
-          @aliases[@tokens[i].value.downcase] ||= @last if @last
+          @aliases[[level, @tokens[i].value.downcase]] ||= @last if @last
           transition(i, :after_alias)
+        end
+
+        # Subqueries open; an alias names its table only at its own level.
+        def level
+          @stack.count { |f| f.kind == :query }
         end
 
         def transition(i, state)
