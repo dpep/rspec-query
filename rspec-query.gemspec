@@ -5,7 +5,7 @@ Gem::Specification.new do |s|
   s.version     = RSpec::Query::VERSION
   s.authors     = ["Daniel Pepper"]
   s.description = "RSpec matchers for ActiveRecord queries"
-  s.files       = `git ls-files * ':!:spec'`.split("\n")
+  s.files       = `git ls-files * ':!:spec' ':!:gemfiles'`.split("\n")
   s.homepage    = "https://github.com/dpep/rspec-query"
   s.license     = "MIT"
   s.summary     = "RSpec::Query"
@@ -25,5 +25,4 @@ Gem::Specification.new do |s|
   s.add_development_dependency "rspec", ">= 3.10"
   s.add_development_dependency "rspec-debugging"
   s.add_development_dependency "simplecov", ">= 1"
-  s.add_development_dependency "sqlite3", ">= 2"
 end
