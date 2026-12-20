@@ -34,7 +34,7 @@ jobs:
       - name: configure rubygems.org credentials
         uses: rubygems/configure-rubygems-credentials@v2.2.0
         with:
-          owner: 108297 # dpepper; only needed for a gem's first push, through a pending trusted publisher
+          owner: 108297 # dpepper, for a pending publisher
       - name: build and push the gem
         run: |
           gem build rspec-query.gemspec
