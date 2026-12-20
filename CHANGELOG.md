@@ -1,0 +1,12 @@
+## Unreleased
+- initial release
+- `query(*targets)` (alias `make_queries`): assert a block queries the database, given tables, models, Regexps on the SQL, or a hash of per-target counts (Integer or Range)
+- `only_query(*targets)`: like `query`, and fails if any query touches an unlisted table
+- `write_to_database(*targets)`: like `query`, counting only inserts, updates and deletes
+- count chains (`once`, `twice`, `exactly`, `at_least`, `at_most`, `times`) and `.matching(pattern)` to narrow by SQL
+- `cause_n_plus_one`: repeated reads from the same call stack, narrowed with `.on(*targets)` and `.matching(pattern)`
+- `capture_queries { }` returns the block's queries for custom assertions, with `tables`, `reads`, `writes`, `touching`, `matching` and `n_plus_ones`
+- failure messages list every query with its binds, tables and call site, marking the ones that caused the failure
+- table detection handles joins, subqueries, CTEs, comma joins, schema-qualified names, query-log comments, and UPDATE..FROM / DELETE..USING on sqlite, postgres and mysql
+- schema, transaction and query-cache noise is ignored by default (`RSpec::Query.ignore`)
+- supports ActiveRecord 7.1 through 8.1 on Ruby 3.2 and later
