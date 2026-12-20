@@ -355,7 +355,7 @@ RSpec.describe RSpec::Query::SQL do
       expect(fingerprint("SELECT `users`.* FROM `users` WHERE `users`.`name` = 'it\\'s' AND `users`.`id` = 12 LIMIT 1"))
         .to eq "SELECT `users`.* FROM `users` WHERE `users`.`name` = ? AND `users`.`id` = ? LIMIT ?"
       expect(fingerprint('SELECT * FROM "users" WHERE "id" = $1 AND "active" = TRUE AND x = -1.5e3 AND y = :name'))
-        .to eq 'SELECT * FROM "users" WHERE "id" = ? AND "active" = ? AND x = -? AND y = ?'
+        .to eq 'SELECT * FROM "users" WHERE "id" = ? AND "active" = ? AND x = ? AND y = ?'
     end
 
     it "keeps identifiers, keywords and casts" do
@@ -379,6 +379,24 @@ RSpec.describe RSpec::Query::SQL do
       expect(fingerprint(three)).to eq fingerprint(two)
       expect(fingerprint("INSERT INTO `posts` (`title`) VALUES ('C:\\\\'), ('it\\'s') AS `posts_values`"))
         .to eq "INSERT INTO `posts` (`title`) VALUES (?) AS `posts_values`"
+    end
+
+    it "reads a minus that touches a number, but not the value before it, as its sign" do
+      expect(fingerprint("SELECT * FROM orders WHERE total > -1")).to eq fingerprint("SELECT * FROM orders WHERE total > 5")
+      expect(fingerprint("SELECT * FROM orders WHERE total IN (-1, 2)")).to eq "SELECT * FROM orders WHERE total IN (?)"
+      expect(fingerprint("SELECT * FROM t WHERE a BETWEEN -5 AND -1 OR b = (-2)"))
+        .to eq "SELECT * FROM t WHERE a BETWEEN ? AND ? OR b = (?)"
+      expect(fingerprint("UPDATE t SET n = COALESCE(n, 0) - 1, m = m-1, k = (k)-1"))
+        .to eq "UPDATE t SET n = COALESCE(n, ?) - ?, m = m-?, k = (k)-?"
+    end
+
+    it "folds nested and deeply nested lists" do
+      expect(fingerprint("SELECT * FROM t WHERE (a, b) IN ((1, 2), (3, 4)) AND c IN (((5)))"))
+        .to eq "SELECT * FROM t WHERE (a, b) IN ((?), (?)) AND c IN (((?)))"
+      expect(fingerprint("SELECT * FROM t WHERE x IN (SELECT 1) AND y IN (1, 2)"))
+        .to eq "SELECT * FROM t WHERE x IN (SELECT ?) AND y IN (?)"
+      expect(fingerprint("SELECT (1 FROM t")).to eq "SELECT (? FROM t"
+      expect(fingerprint("SELECT 1) FROM t")).to eq "SELECT ?) FROM t"
     end
 
     it "keeps rows that aren't all literals" do

@@ -100,31 +100,74 @@ module RSpec
       # Normalized SQL: literals and placeholders become ?, all-? lists (?),
       # repeated VALUES rows one row, comments dropped, whitespace squished.
       def fingerprint(sql)
-        out = []
-        open = []
-        tokenize(sql).each do |t|
+        tokens = tokenize(sql)
+        out = [] # [text, space before]
+        open = [] # per open paren: [its index in out, only ? and , so far, has a ?]
+        sign_space = nil # the space before a dropped minus sign
+
+        tokens.each_with_index do |t, i|
+          if sign?(tokens, i)
+            sign_space = t.space
+            next
+          end
+
           text = LITERALS.include?(t.type) || word?(t, "TRUE", "FALSE") ? "?" : t.raw
-          out << [text, t.space]
+          space = sign_space.nil? ? t.space : sign_space
+          sign_space = nil
 
           if text == "("
-            open << (out.size - 1)
-          elsif text == ")" && (start = open.pop)
-            inner = out[(start + 1)...-1].map(&:first)
-            if inner.include?("?") && inner.all? { |x| ["?", "(?)", ","].include?(x) }
-              out[start..] = [["(?)", out[start][1]]]
+            open << [out.size, true, false]
+            out << [text, space]
+            next
+          end
+
+          if text == ")" && (frame = open.pop)
+            start, list, value = frame
+            if list && value
+              text, space = "(?)", out[start][1]
+              out.slice!(start..)
             end
           end
+          out << [text, space]
+
+          next unless (parent = open.last)
+
+          parent[1] &&= ["?", "(?)", ","].include?(text)
+          parent[2] ||= text == "?"
         end
 
-        out.each_with_index do |(text, _), i|
-          next unless text.casecmp?("VALUES")
-
-          k = i + 1
-          out.slice!(k + 1, 2) while out[k]&.first == "(?)" && out[k + 1]&.first == "," && out[k + 2]&.first == "(?)"
-        end
-
-        out.each_with_index.map { |(text, space), i| i > 0 && space ? " #{text}" : text }.join
+        squash_values(out).each_with_index.map { |(text, space), i| i > 0 && space ? " #{text}" : text }.join
       end
+
+      # A minus that touches the number or placeholder after it, and not the
+      # value before it, is that literal's sign.
+      def sign?(tokens, i)
+        t = tokens[i]
+        nxt = tokens[i + 1]
+        return false unless t.type == :punct && t.value == "-" && nxt && !nxt.space
+        return false unless %i[number placeholder].include?(nxt.type)
+
+        prev = tokens[i - 1] if i > 0
+        t.space || prev.nil? || (prev.type == :punct && !%w[) \]].include?(prev.value))
+      end
+      private_class_method :sign?
+
+      # VALUES (?), (?), (?) => VALUES (?)
+      def squash_values(out)
+        result = []
+        i = 0
+        while i < out.size
+          result << out[i]
+          i += 1
+          next unless result.last.first.casecmp?("VALUES") && out[i]&.first == "(?)"
+
+          result << out[i]
+          i += 1
+          i += 2 while out[i]&.first == "," && out[i + 1]&.first == "(?)"
+        end
+        result
+      end
+      private_class_method :squash_values
 
       # The SQL with comments removed and string literals left as they are.
       def strip_comments(sql)
@@ -247,6 +290,7 @@ module RSpec
         def initialize(tokens)
           @tokens = tokens
           @found = []
+          @seen = Set.new
           @ctes = [] # [name, depth of its WITH]
           @stack = []
           @state = nil
@@ -469,7 +513,7 @@ module RSpec
           return if cte && !name.include?(".") && @ctes.any? { |cte_name, _| cte_name == name.downcase }
 
           @last = name
-          @found << name unless @found.include?(name)
+          @found << name if @seen.add?(name)
           @written << name if @write && @write[:depth] == @stack.size
         end
 
