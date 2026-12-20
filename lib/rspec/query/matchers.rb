@@ -40,7 +40,12 @@ module RSpec
     #
     #   expect { get :index }.not_to cause_n_plus_one
     #   expect { get :index }.not_to cause_n_plus_one.on(Post).matching(/user_id/)
-    def cause_n_plus_one
+    def cause_n_plus_one(*targets)
+      if targets.any?
+        on = targets.map { |target| RSpec::Query::QueryMatcher.literal(RSpec::Query::QueryMatcher.key(target)) }.join(", ")
+        raise ArgumentError, "cause_n_plus_one takes no targets; narrow it with on: `cause_n_plus_one.on(#{on})`"
+      end
+
       RSpec::Query::NPlusOneMatcher.new
     end
 

@@ -105,6 +105,12 @@ RSpec.describe RSpec::Query::NPlusOneMatcher do
       )
     end
 
+    it "refuses targets, pointing at on" do
+      expect { cause_n_plus_one(User, /x/) }.to raise_error(
+        ArgumentError, "cause_n_plus_one takes no targets; narrow it with on: `cause_n_plus_one.on(:users, /x/)`",
+      )
+    end
+
     it "refuses a value, asking for a block" do
       expect { expect(User).not_to cause_n_plus_one }.to raise_error(
         ArgumentError, "cause_n_plus_one needs a block: `expect { ... }.not_to cause_n_plus_one`",
