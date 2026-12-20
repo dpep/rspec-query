@@ -212,6 +212,7 @@ propagates.
 - **A `model` field.** Derivable from `name` ("User Load"), and a second
   vocabulary for what `tables` already says.
 - **`duration`.** Timing inside a test suite is noise.
+- **A role or shard field.** See Multiple databases.
 - **Scaling runs in the style of n_plus_one_control.** A different technique
   with its own setup DSL.
 - **Counting `load_async` work that runs on an executor inside the block.**
@@ -452,6 +453,13 @@ its `database`, the name of its pool's db config.
 - **The listing names the database only when it's needed**, when the queries
   span more than one. Naming it always would add `@primary` to every line of
   every single-database app.
+- **No role or shard field.** Under transactional fixtures, the default in
+  rspec-rails, the test setup points every role at the writer's pool, so a
+  replica read runs on the writer and reports its role and database. The role
+  the code asked for lives on whichever class called `connected_to`, which the
+  payload doesn't say. A role field would read `:writing` for replica reads in
+  the default setup. Shards keep their own pools under fixtures, so `database`
+  already tells them apart.
 
 ## Tests
 
