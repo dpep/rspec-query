@@ -28,7 +28,6 @@ expect { User.first }.to query.once
 expect { report.run }.to query.at_most(5).times
 
 # at least these: a table (String or Symbol), a model, or a Regexp over the SQL
-expect { checkout }.not_to query(:payments)
 expect { checkout }.to query(Order).twice
 expect { checkout }.to query(:users, :orders)          # touches each
 expect { checkout }.not_to query(:payments, :refunds)  # touches neither
@@ -44,9 +43,11 @@ expect { checkout }.to only_query(users: 1, orders: 2)
 expect { profile.show }.not_to write_to_database
 expect { checkout }.to write_to_database(orders: 1, payments: 1)
 
+# N+1
 expect { get :index }.not_to cause_n_plus_one
 expect { get :index }.not_to cause_n_plus_one.on(:comments).matching(/post_id/)
 
+# raw queries
 queries = capture_queries { checkout }
 expect(queries.tables).to contain_exactly("users", "orders")
 expect(queries.writes.touching(:orders).size).to eq 1
@@ -122,9 +123,14 @@ hash, it raises and suggests the hash.
 
 **Each chain is used once.** A second count, a second `.matching`, or a second
 `.on` would silently replace the first, so each raises and says what to write:
-the hash form for a range (`query(users: 3..5)`), `exactly(n)` when two counts
-meet at one number, the stricter count when both bound the same side, a lookahead Regexp for two patterns, and one `.on` with
-every target.
+
+- two counts forming a range: the hash form (`query(users: 3..5)`), or with no
+  target, `capture_queries { ... }.size` and `be_between`
+- two counts meeting at one number: `exactly(n)`
+- two counts bounding the same side: the stricter one
+- two counts that can't both hold: one count
+- two patterns: one lookahead Regexp
+- two `.on` calls: one `.on` with every target
 
 ### Refused combinations (all `ArgumentError`)
 
