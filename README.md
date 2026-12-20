@@ -13,10 +13,10 @@ expect { checkout }.to write_to_database(orders: 2, payments: 1)
 expect { get "/users" }.not_to cause_n_plus_one
 ```
 
-Each matcher records the queries its block makes, reads the tables out of the
-SQL, and on failure lists every query with its binds, tables and call site.
-There's nothing to set up or tear down, and it works in model, request, feature
-and system specs. See how it [compares with other libraries](docs/comparison.md).
+Each matcher records its block's queries, reads the tables from the SQL, and on
+failure lists every query with its binds, tables and call site. There's nothing
+to set up, and it works in model, request, feature and system specs. Coming from
+another gem? Here's [how it compares](docs/comparison.md).
 
 
 ## Installation
@@ -39,11 +39,12 @@ In Rails, Bundler loads it; there's nothing to require. Elsewhere, add
   `to query(:users)` pass for the wrong reason. Load setup before the block, or
   use `let!`.
 - **Your own `query` hides the matcher.** A `let(:query)` or `def query` wins,
-  and you'll see `wrong number of arguments (given 1, expected 0)`. Use
+  and the call fails with a confusing error. Use
   [`make_queries`](docs/query.md#make_queries) in that group.
-- **Transactions and cache hits don't count.** BEGIN, COMMIT, savepoints and
-  query-cache hits never reach a count or an `at_most`. See
-  [Ignored queries](#ignored-queries).
+- **Transactions and query-cache hits don't count**, so they can't break an
+  `at_most`. [Ignored queries](#ignored-queries) has the full list.
+- **A `load_async` query counts in the block that uses its result**, not the
+  one that started it, as in Rails' own query assertions.
 
 The first one, in practice:
 
@@ -88,7 +89,8 @@ expect { checkout }.to query(users: 1, Order => 2)
 expect { dashboard }.to query(orders: 1..3, /COUNT\(/ => 1)
 ```
 
-Multiple targets, counts, `.matching` and `make_queries`: [docs/query.md](docs/query.md).
+The [query guide](docs/query.md) covers count chains, narrowing with
+`.matching`, and `make_queries` for groups that define their own `query`.
 
 
 ## only_query
@@ -103,7 +105,8 @@ expect { checkout }.to only_query(:users, :orders, :payments)
 expect { checkout }.to only_query(users: 1, orders: 2, payments: 1)
 ```
 
-Optional tables, per-table counts and table-less statements: [docs/query.md#only_query](docs/query.md#only_query).
+To allow a table without requiring it, or to see how a join counts, read
+[more on only_query](docs/query.md#only_query).
 
 
 ## write_to_database
@@ -117,7 +120,8 @@ expect { checkout }.to write_to_database(orders: 2, payments: 1)
 expect { checkout }.not_to write_to_database(:users)
 ```
 
-Subqueries, TRUNCATE and writable CTEs: [docs/query.md#write_to_database](docs/query.md#write_to_database).
+[What counts as a write](docs/query.md#write_to_database) covers subqueries,
+TRUNCATE and writable CTEs.
 
 
 ## cause_n_plus_one
@@ -127,8 +131,9 @@ expect { User.all.each { |user| user.posts.to_a } }.to cause_n_plus_one
 expect { User.includes(:posts).each { |user| user.posts.to_a } }.not_to cause_n_plus_one
 ```
 
-An N+1 is the same read, repeated from the same call stack. The rule, its edge
-cases, and narrowing with `.on`: [docs/n-plus-one.md](docs/n-plus-one.md).
+An N+1 is the same read, repeated from the same call stack. The
+[N+1 guide](docs/n-plus-one.md) has the exact rule, the edge cases, and
+narrowing with `.on`.
 
 
 ## capture_queries
@@ -143,7 +148,8 @@ expect(queries.tables).to contain_exactly("users", "orders", "payments")
 expect(queries.writes.touching(Order).size).to eq 2
 ```
 
-The collection and query API: [docs/capture-queries.md](docs/capture-queries.md).
+The [capture_queries reference](docs/capture-queries.md) lists what the
+collection and each query offer.
 
 
 ## Combining matchers
@@ -195,8 +201,8 @@ Some queries aren't really the block's, so they don't count:
 | `:cached` | query-cache hits, which never reach the database |
 
 `RSpec::Query.ignore` is that list. Add a `Regexp` to ignore app noise, or
-remove an entry to count it. Unlike patterns elsewhere, these Regexps see the
-SQL with its comments, so they can match a query-log tag.
+remove an entry to count it. Unlike patterns elsewhere, these Regexps see SQL
+comments, so they can match a query-log tag.
 
 ```ruby
 # spec/spec_helper.rb
@@ -204,14 +210,12 @@ RSpec::Query.ignore << /pg_try_advisory_lock/
 RSpec::Query.ignore.delete(:cached)
 ```
 
-A change lasts for the scope that made it: an example (or `before(:each)`), a
-group and its nested groups (`before(:context)`), or the whole suite (load time,
-such as `spec_helper.rb`, or `before(:suite)`). A change written in a `describe`
-body outside any hook runs at load time, so it lasts the whole suite.
+A change lasts as long as the scope that made it:
 
-A `load_async` query that runs on a background executor counts in the block
-that uses its result, not the one that started it. Rails' own query
-assertions see it the same way.
+- in an example or `before(:each)`: that example
+- in `before(:context)`: that group and its nested groups
+- in `spec_helper.rb`, `before(:suite)`, or a `describe` body outside any hook:
+  the whole suite
 
 
 ## Documentation
