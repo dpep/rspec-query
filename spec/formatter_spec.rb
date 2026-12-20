@@ -1,5 +1,5 @@
 RSpec.describe RSpec::Query::Formatter do
-  let(:users) { build_query('SELECT * FROM "users" WHERE "id" = ?', binds: [7], backtrace: ["app/a.rb:1", "app/b.rb:2"]) }
+  let(:users) { build_query('SELECT * FROM "users" WHERE "id" = ?', binds: [7], backtrace: ["app/a.rb:1", "app/b.rb:2", "app/b.rb:2"]) }
   let(:none) { build_query("SELECT 1") }
 
   describe ".list" do
