@@ -1,9 +1,16 @@
 require "active_record"
 
-# CI's postgres and mysql jobs set DATABASE_URL
-ActiveRecord::Base.establish_connection(
-  ENV.fetch("DATABASE_URL") { { adapter: "sqlite3", database: ":memory:" } },
-)
+# CI's postgres and mysql jobs set DATABASE_URL for the primary database.
+# animals is a second database, with its own audits table and a replica.
+ActiveRecord::Base.configurations = {
+  ActiveRecord::ConnectionHandling::DEFAULT_ENV.call => {
+    "primary" => ENV.fetch("DATABASE_URL") { { "adapter" => "sqlite3", "database" => ":memory:" } }
+      .then { |config| config.is_a?(String) ? { "url" => config } : config },
+    "animals" => { "adapter" => "sqlite3", "database" => ":memory:" },
+    "animals_replica" => { "adapter" => "sqlite3", "database" => ":memory:" },
+  },
+}
+ActiveRecord::Base.establish_connection(:primary)
 ActiveRecord::Migration.verbose = false
 
 ActiveRecord::Schema.define do
@@ -34,6 +41,10 @@ ActiveRecord::Schema.define do
   create_table :payments, force: true do |t|
     t.references :order
     t.integer :amount, default: 0
+  end
+
+  create_table :audits, force: true do |t|
+    t.string :note
   end
 end
 
@@ -73,4 +84,24 @@ class Car < Vehicle
 end
 
 class Truck < Vehicle
+end
+
+class Audit < ActiveRecord::Base
+end
+
+class AnimalsRecord < ActiveRecord::Base
+  self.abstract_class = true
+  connects_to database: { writing: :animals, reading: :animals_replica }
+end
+
+# the same table name as Audit, in the animals database
+class AnimalAudit < AnimalsRecord
+  self.table_name = "audits"
+end
+
+# raw, since AR refuses DDL on the reading role
+%i[writing reading].each do |role|
+  AnimalsRecord.connected_to(role:) do
+    AnimalsRecord.connection.raw_connection.execute("CREATE TABLE audits (id integer PRIMARY KEY, note varchar)")
+  end
 end

@@ -58,7 +58,8 @@ expect(queries.writes.touching(:orders).size).to eq 1
 A target normalizes to a **key**: a table name, or a `Regexp` kept as a pattern.
 
 - A String or Symbol is a table name (`to_s`).
-- A model is its `table_name`. A model with no table (an abstract class) raises,
+- A model is its `table_name`, on its own database: any database its class
+  connects to, in any role or shard. A model with no table (an abstract class) raises,
   and so does an STI subclass that shares its base class's table: the STI type
   is a bind, so a query on `Car` looks exactly like one on `Truck`. The error
   names the table to use instead.
@@ -66,8 +67,9 @@ A target normalizes to a **key**: a table name, or a `Regexp` kept as a pattern.
   tags can't satisfy it.
 - Anything else raises `ArgumentError`.
 
-Table names go through `RSpec::Query.table_name(target)`, which
-`Queries#touching` also uses. Every table comparison goes through
+Table targets normalize through `RSpec::Query.table(target)` to a `Table`
+(a name, and a model's databases or nil for any), which `Queries#touching` and
+`Query#touches?` also use. Every table comparison goes through
 `RSpec::Query.same_table?`: names match when they're equal, or when one side is
 schema-qualified and its last segment equals the other's bare name. Two
 different schemas never match.
@@ -210,7 +212,6 @@ propagates.
 - **A `model` field.** Derivable from `name` ("User Load"), and a second
   vocabulary for what `tables` already says.
 - **`duration`.** Timing inside a test suite is noise.
-- **A connection field and per-database filtering.** See Multiple databases.
 - **Scaling runs in the style of n_plus_one_control.** A different technique
   with its own setup DSL.
 - **Counting `load_async` work that runs on an executor inside the block.**
@@ -232,6 +233,7 @@ propagates.
 | `write_tables` | `SQL.write_tables(sql)`: the tables the statement writes |
 | `fingerprint` | `SQL.fingerprint(sql)`: normalized SQL, readable in failures |
 | `backtrace` | app frames only, cleaned (see Call site) |
+| `database` | `payload[:connection].pool.db_config.name` ("primary", "animals"); nil when the payload has no connection |
 
 Methods:
 
@@ -241,8 +243,8 @@ Methods:
   neither.
 - `cached?`, `source` (`backtrace.first`).
 - `call_stack` is `backtrace.uniq`; the N+1 rule groups on it.
-- `touches?(table, writes:)` compares against `tables`, or `write_tables` for
-  writes, through `same_table?`.
+- `touches?(target, writes:)` compares against `tables`, or `write_tables` for
+  writes, through `same_table?`, and for a model checks the database too.
 
 `RSpec::Query::Query` stutters, but the concept is "a query". One name per
 concept beats a synonym.
@@ -393,9 +395,9 @@ Every failure lists each query with its tables, so a misread shows up as
 
 ## N+1 rule
 
-Identical reads from the same call stack, two or more times, are an N+1.
-`Queries#n_plus_ones` groups the reads by `[fingerprint, call_stack]` and keeps
-every group of 2 or more.
+Identical reads from the same call stack on the same database, two or more
+times, are an N+1. `Queries#n_plus_ones` groups the reads by
+`[fingerprint, call_stack, database]` and keeps every group of 2 or more.
 
 - **The whole de-recursed stack, not the first frame.** Every loop iteration has
   the same stack, so the whole stack loses no detections and stops two callers
@@ -429,6 +431,9 @@ expected block to only query "users" exactly 1 time and "orders" exactly 2 times
   ...listing, with the orders and payments queries marked...
 ```
 
+When the queries span more than one database, each line names its database
+after the tables: `(audits @animals)`. A single-database app never sees it.
+
 N+1 groups show their cleaned backtrace. When the block made no queries, the
 message ends `..., but no queries were made`. Listings aren't truncated: a
 failure is exactly when you need them.
@@ -436,9 +441,17 @@ failure is exactly when you need them.
 ## Multiple databases
 
 Queries are captured on every connection: `sql.active_record` is global, and
-materialization covers every pool with a leased connection. There's no
-per-database filter. Table names already tell most databases apart, and the
-payload's `connection` can become a field without changing anything else.
+materialization covers every pool with a leased connection. Each query records
+its `database`, the name of its pool's db config.
+
+- **A model matches only its own database.** Its databases are every pool its
+  `connection_specification_name` has, across roles and shards, so a replica
+  read or a shard's query still matches the model, while a same-named table in
+  another database doesn't. A table name or Symbol matches any database.
+- **N+1 groups are per database**, so one loop over two databases isn't one.
+- **The listing names the database only when it's needed**, when the queries
+  span more than one. Naming it always would add `@primary` to every line of
+  every single-database app.
 
 ## Tests
 

@@ -1,4 +1,6 @@
 ## Unreleased
+<!-- lane: databases-threads -->
+- each query records its `database` (the db config name). A model target matches only queries on its own database, in any role or shard, so a same-named table in another database no longer satisfies it; a table name still matches any database. The same read on two databases is no longer an N+1, and when a block uses more than one database the listing names each query's: `(audits @animals)`
 <!-- lane: frames -->
 - call sites are real paths relative to the project root (the nearest directory holding `spec/`), read once at load. The same line gives the same call site across `Dir.chdir` in the block, from a subdirectory launch and through a symlinked spec path, and a deleted working directory doesn't raise
 - frames outward of RSpec's runner (an app's `bin/rspec` binstub, a `--user-install` gem bin, a symlinked `BUNDLE_PATH`) are dropped

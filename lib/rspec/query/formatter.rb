@@ -9,10 +9,16 @@ module RSpec
       #   * SELECT "users".* FROM "users" WHERE "users"."id" = ?  [1]  (users)
       #       from app/models/user.rb:12
       def list(queries, marked: [])
+        databases = several_databases?(queries)
         queries.map do |query|
           marker = marked.include?(query) ? "*" : "-"
-          entry("  #{marker} #{line(query)}", query.backtrace.first(1))
+          entry("  #{marker} #{line(query, database: databases)}", query.backtrace.first(1))
         end.join("\n")
+      end
+
+      # Databases are named only when the queries span more than one.
+      def several_databases?(queries)
+        queries.map(&:database).uniq.size > 1
       end
 
       # An N+1 group: its size, the shared fingerprint and the full call site.
@@ -21,10 +27,11 @@ module RSpec
         entry("  #{queries.size}x #{first.fingerprint}", first.call_stack)
       end
 
-      def line(query)
+      def line(query, database: false)
         parts = [query.sql]
         parts << query.binds.inspect if query.binds.any?
-        parts << (query.tables.empty? ? "(no tables)" : "(#{query.tables.join(", ")})")
+        tables = query.tables.empty? ? "no tables" : query.tables.join(", ")
+        parts << "(#{tables}#{" @#{query.database}" if database})"
         parts.join("  ")
       end
 

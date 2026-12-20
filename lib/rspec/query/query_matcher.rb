@@ -7,9 +7,9 @@ module RSpec
     class QueryMatcher
       include RSpec::Matchers::Composable
 
-      # A target's key: a Regexp stays a pattern; anything else is a table name.
+      # A target's key: a Regexp stays a pattern; anything else is a Table.
       def self.key(target)
-        target.is_a?(Regexp) ? target : RSpec::Query.table_name(target)
+        target.is_a?(Regexp) ? target : RSpec::Query.table(target)
       end
 
       def self.hit?(query, key, writes: false)
@@ -18,7 +18,7 @@ module RSpec
 
       # A key as written in a call: `:users`, `/x/`.
       def self.literal(key)
-        key.is_a?(Regexp) ? key.inspect : key.to_sym.inspect
+        key.is_a?(Regexp) ? key.inspect : key.name.to_sym.inspect
       end
 
       def self.require_block!(block, name, usage)
@@ -148,7 +148,8 @@ module RSpec
 
       def expect_target(target, count)
         key = self.class.key(target)
-        raise ArgumentError, "#{key.inspect} is listed more than once" if @expected.key?(key)
+        listed = @expected.keys.any? { |other| key.is_a?(Regexp) ? key == other : key.overlaps?(other) }
+        raise ArgumentError, "#{key.inspect} is listed more than once" if listed
 
         @expected[key] = count
       end
@@ -163,11 +164,11 @@ module RSpec
         return true if @expected.keys.any? { |key| key.is_a?(Regexp) && key.match?(query.sql_without_comments) }
         return query.read? if query.tables.empty?
 
-        query.tables.all? { |table| listed_table?(table) }
+        query.tables.all? { |table| listed_table?(table, query.database) }
       end
 
-      def listed_table?(table)
-        @expected.keys.any? { |key| key.is_a?(String) && RSpec::Query.same_table?(key, table) }
+      def listed_table?(table, database)
+        @expected.keys.any? { |key| key.is_a?(RSpec::Query::Table) && key.database?(database) && RSpec::Query.same_table?(key.name, table) }
       end
 
       # A hash entry as written in a call: `users: 2`, `/x/ => 2`.
@@ -268,7 +269,11 @@ module RSpec
           status = @failing.include?(key) ? "expected #{count_phrase(count || (1..))}" : "ok"
           "  #{label(key)}: #{@actual[key]} (#{status})"
         end
-        unlisted = @unlisted.flat_map { |query| query.tables.empty? ? ["(no tables)"] : query.tables.reject { |table| listed_table?(table) } }.tally
+        databases = Formatter.several_databases?(@queries)
+        unlisted = @unlisted.flat_map do |query|
+          tables = query.tables.empty? ? ["(no tables)"] : query.tables.reject { |table| listed_table?(table, query.database) }
+          databases ? tables.map { |table| "#{table} @#{query.database}" } : tables
+        end.tally
         lines += unlisted.map { |table, count| "  #{table}: #{count} (not listed)" }
         lines.join("\n")
       end
