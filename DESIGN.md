@@ -1,6 +1,6 @@
 # rspec-query design
 
-Internal working doc: how the gem is built and why. The README is the user guide.
+Internal working doc: how the gem is built and why. The README and [docs/](docs/) are the user guide.
 
 ## Core abstraction
 
@@ -253,7 +253,7 @@ tables written. `n_plus_ones` returns an Array of `Queries`, one per N+1 group.
 
 `inspect` delegates to the Formatter listing, so a failing
 `expect(queries)...` prints readably. RSpec truncates that listing in
-`be_empty`'s message, so the README steers to `size` or `not_to query`.
+`be_empty`'s message, so the docs steer to `size` or `not_to query`.
 
 ## Capture
 
