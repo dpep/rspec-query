@@ -190,6 +190,7 @@ RSpec.describe RSpec::Query::SQL do
     ["UPDATE orders SET total = p.amount FROM payments p WHERE p.order_id = orders.id", %w[orders payments], :update],
     ["UPDATE orders o, users u SET o.total = 0 WHERE o.user_id = u.id", %w[orders users], :update],
     ["UPDATE OR IGNORE orders SET total = 1", %w[orders], :update],
+    ["UPDATE (orders JOIN users ON users.id = orders.user_id) SET orders.total = 0", %w[orders users], :update],
   ]
 
   corpus "deletes", [
@@ -290,6 +291,8 @@ RSpec.describe RSpec::Query::SQL do
         ["UPDATE ONLY orders SET total = 1", %w[orders]],
         ["UPDATE OR IGNORE orders SET total = 1", %w[orders]],
         ["UPDATE LOW_PRIORITY IGNORE orders SET total = 1", %w[orders]],
+        ["UPDATE (orders JOIN users ON users.id = orders.user_id) SET orders.total = 0", %w[orders users]],
+        ["DELETE FROM (orders) WHERE id IN (SELECT order_id FROM payments)", %w[orders]],
       ],
       "deletes" => [
         ['DELETE FROM "payments" WHERE "payments"."amount" = ?', %w[payments]],

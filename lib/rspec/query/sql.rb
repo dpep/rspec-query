@@ -280,8 +280,9 @@ module RSpec
       private_class_method :subscript?
 
       # Walks the tokens with a paren stack. Each open paren is a :query
-      # (subquery or CTE body, scanned normally) or an :expr (function args,
-      # lists; FROM inside is EXTRACT/TRIM/SUBSTRING syntax, not a table).
+      # (subquery or CTE body, scanned normally), a :list (a parenthesized
+      # join, scanned normally) or an :expr (function args, lists; FROM
+      # inside is EXTRACT/TRIM/SUBSTRING syntax, not a table).
       class TableWalker
         include Lexicon
 
@@ -325,6 +326,7 @@ module RSpec
             # ON, or after REFERENCES (a single name). No function call
             # follows, so INTO t (cols) is a column list.
             return i + 2 if @state == :target && word?(tok, "OR") # sqlite UPDATE OR IGNORE
+            return table_paren(i) if @state == :target && punct?(tok, "(") # mysql UPDATE (a JOIN b)
 
             skip = SKIP.fetch(@state)
             return i + 1 if word?(tok, *skip) && (name?(@tokens[i + 1]) || word?(@tokens[i + 1], *skip))
@@ -358,13 +360,7 @@ module RSpec
             return i + 1 if word?(tok, "LATERAL", "ONLY")
             return i + 2 if word?(tok, "ROWS") && word?(@tokens[i + 1], "FROM") # ROWS FROM (f(), g())
 
-            if punct?(tok, "(")
-              # A subquery, or a parenthesized join scanned as a table list
-              inner = word?(@tokens[i + 1], "SELECT", "WITH", "VALUES") ? nil : :table
-              @stack << Frame.new(:query, :after_table)
-              @state = inner
-              return i + 1
-            end
+            return table_paren(i) if punct?(tok, "(")
 
             if name?(tok)
               name, j = read_name(i)
@@ -471,6 +467,14 @@ module RSpec
           i + 1
         end
 
+        # A subquery, or a parenthesized join scanned as a table list
+        def table_paren(i)
+          subquery = word?(@tokens[i + 1], "SELECT", "WITH", "VALUES")
+          @stack << Frame.new(subquery ? :query : :list, :after_table)
+          @state = subquery ? nil : :table
+          i + 1
+        end
+
         def start_write(state, until_set: false)
           @state = state
           @write = { depth: @stack.size, until_set: }
@@ -514,7 +518,7 @@ module RSpec
 
           @last = name
           @found << name if @seen.add?(name)
-          @written << name if @write && @write[:depth] == @stack.size
+          @written << name if @write && @stack.drop(@write[:depth]).all? { |f| f.kind == :list }
         end
 
       end
