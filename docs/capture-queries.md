@@ -37,10 +37,11 @@ Each query has:
 - `backtrace`, and `source` (its first line)
 - `read?`, `write?` and `cached?`
 
-A failing expectation on the collection prints the same [listing](../README.md#failure-messages) as the
-matchers. To check for no queries, use `not_to query` or `size`: RSpec cuts
-the listing short in `be_empty`'s message.
+When a failure prints the collection, it shows the same
+[listing](../README.md#failure-messages) as the matchers. `be_empty` cuts that
+listing short, and `size` doesn't print it at all, so check for no queries with
+the matcher:
 
 ```ruby
-expect(capture_queries { user.name }.size).to eq 0
+expect { user.name }.not_to query
 ```
