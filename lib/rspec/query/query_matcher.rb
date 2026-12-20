@@ -217,6 +217,7 @@ module RSpec
         min = bounds.map(&:first).max
         max = bounds.filter_map(&:last).min
         raise ArgumentError, "#{head}; give it one count" if max.nil? || min > max
+        raise ArgumentError, "#{head}; use one count: `exactly(#{min})`" if min == max
 
         suggestion =
           if @expected.empty?

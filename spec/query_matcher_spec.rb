@@ -478,6 +478,11 @@ RSpec.describe RSpec::Query::QueryMatcher do
         expect { query(:users).once.twice }.to raise_error(ArgumentError, "query already has a count, exactly(1); give it one count")
       end
 
+      it "names the one count when both hold only at one number" do
+        expect { query(:users).once.at_most(5) }.to raise_error(ArgumentError, "query already has a count, exactly(1); use one count: `exactly(1)`")
+        expect { query.at_least(2).at_most(2) }.to raise_error(ArgumentError, /use one count: `exactly\(2\)`/)
+      end
+
       it "refuses before not_to runs the block" do
         ran = false
         expect {
