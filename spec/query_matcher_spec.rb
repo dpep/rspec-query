@@ -1,0 +1,344 @@
+RSpec.describe RSpec::Query::QueryMatcher do
+  let(:users) { 'SELECT "users".* FROM "users" WHERE "users"."id" = ? LIMIT ?' }
+  let(:orders) { 'SELECT "orders".* FROM "orders" WHERE "orders"."user_id" = ?' }
+  let(:payments) { 'SELECT "payments".* FROM "payments" WHERE "payments"."order_id" = ?' }
+  let(:insert_order) { 'INSERT INTO "orders" ("user_id") VALUES (?)' }
+  let(:self_join) { 'SELECT "users".* FROM "users" INNER JOIN "users" "managers" ON "managers"."id" = "users"."manager_id"' }
+
+  describe "query with no targets" do
+    it "passes when any query is made" do
+      stub_capture(users)
+      expect {}.to query
+    end
+
+    it "fails when no queries are made" do
+      stub_capture
+      expect {
+        expect {}.to query
+      }.to fail_with("expected block to query the database, but no queries were made")
+    end
+
+    it "passes not_to when no queries are made" do
+      stub_capture
+      expect {}.not_to query
+    end
+
+    it "lists every query when not_to fails" do
+      stub_capture(users, orders)
+      expect {
+        expect {}.not_to query
+      }.to fail_with(<<~MSG.chomp)
+        expected block not to query the database, but it made 2 queries
+          * #{users}  (users)
+          * #{orders}  (orders)
+      MSG
+    end
+
+    it "counts every query" do
+      stub_capture(users, orders)
+      expect {}.to query.twice
+      expect {}.to query.at_most(2).times
+      expect {
+        expect {}.to query.once
+      }.to fail_including("expected block to query the database exactly 1 time, but it made 2 queries")
+    end
+  end
+
+  describe "query(target)" do
+    it "passes when a query touches the table" do
+      stub_capture(users, orders)
+      expect {}.to query(:orders)
+      expect {}.to query("orders")
+      expect {}.to query(Order)
+    end
+
+    it "treats a model class and its table name the same" do
+      stub_capture(orders)
+      expect {}.to query(Order).once
+      expect {}.not_to query(User)
+      expect(query(Order).description).to eq query("orders").description
+    end
+
+    it "counts a query once however often it names the table" do
+      stub_capture(self_join)
+      expect {}.to query(:users).once
+    end
+
+    it "fails not_to with the offending query marked" do
+      stub_capture(users, payments, insert_order)
+      expect {
+        expect {}.not_to query(:payments)
+      }.to fail_with(<<~MSG.chomp)
+        expected block not to query "payments", but 1 of 3 queries did
+          - #{users}  (users)
+          * #{payments}  (payments)
+          - #{insert_order}  (orders)
+      MSG
+    end
+
+    it "fails when the table isn't touched" do
+      stub_capture(users)
+      expect {
+        expect {}.to query(:orders)
+      }.to fail_with(<<~MSG.chomp)
+        expected block to query "orders", but it queried "orders" 0 times
+          - #{users}  (users)
+      MSG
+    end
+
+    it "counts queries touching the table" do
+      stub_capture(orders, users, orders)
+      expect {}.to query(Order).twice
+      expect {}.to query(:orders).at_least(1).times
+      expect {
+        expect {}.to query(:orders).exactly(3).times
+      }.to fail_including('expected block to query "orders" exactly 3 times, but it queried "orders" 2 times')
+    end
+  end
+
+  describe "query(t1, t2)" do
+    it "passes when each table is touched" do
+      stub_capture(users, orders)
+      expect {}.to query(:users, Order)
+    end
+
+    it "fails when one is missing, with a per-table summary" do
+      stub_capture(users)
+      expect {
+        expect {}.to query(:users, :orders)
+      }.to fail_with(<<~MSG.chomp)
+        expected block to query "users" and "orders"
+          users: 1 (ok)
+          orders: 0 (expected at least 1 time)
+          - #{users}  (users)
+      MSG
+    end
+
+    it "fails not_to when only one of them is touched" do
+      stub_capture(orders)
+      expect {}.not_to query(:payments, :refunds)
+      expect {
+        expect {}.not_to query(:users, :orders)
+      }.to fail_with(<<~MSG.chomp)
+        expected block not to query "users" or "orders", but 1 of 1 query did
+          * #{orders}  (orders)
+      MSG
+    end
+  end
+
+  describe "query(hash)" do
+    it "matches exact and Range counts per table" do
+      stub_capture(users, orders, orders)
+      expect {}.to query(users: 1, orders: 2)
+      expect {}.to query(users: 1, orders: 1..3)
+      expect {}.to query(orders: 2..)
+      expect {}.to query(payments: 0)
+    end
+
+    it "accepts model classes and symbols in one hash" do
+      stub_capture(users, orders, orders)
+      expect {}.to query(Order => 2, users: 1)
+      expect {}.to query({ Order => 2, "users" => 1 })
+    end
+
+    it "accepts bare targets before the hash" do
+      stub_capture(users, orders, orders)
+      expect {}.to query(:users, orders: 2)
+      expect(query(:users, orders: 2).description).to eq 'query "users" at least 1 time and "orders" exactly 2 times'
+    end
+
+    it "summarizes each table, marking the queries of the ones that failed" do
+      stub_capture(users, orders, orders, orders)
+      expect {
+        expect {}.to query(users: 1, Order => 2)
+      }.to fail_with(<<~MSG.chomp)
+        expected block to query "users" exactly 1 time and "orders" exactly 2 times
+          users: 1 (ok)
+          orders: 3 (expected exactly 2 times)
+          - #{users}  (users)
+          * #{orders}  (orders)
+          * #{orders}  (orders)
+          * #{orders}  (orders)
+      MSG
+    end
+
+    it "fails a single-table hash with a sentence" do
+      stub_capture(users, users)
+      expect {
+        expect {}.to query(users: 1)
+      }.to fail_including('expected block to query "users" exactly 1 time, but it queried "users" 2 times')
+    end
+
+    it "describes ranges in words" do
+      expect(query(orders: 1..3).description).to eq 'query "orders" 1 to 3 times'
+      expect(query(orders: 1...3).description).to eq 'query "orders" 1 to 2 times'
+      expect(query(orders: ..3).description).to eq 'query "orders" at most 3 times'
+      expect(query(orders: 0..).description).to eq 'query "orders" any number of times'
+      expect(query(orders: 2..2).description).to eq 'query "orders" exactly 2 times'
+    end
+  end
+
+  describe "only_query" do
+    it "passes when exactly the listed tables are touched" do
+      stub_capture(users, orders, orders)
+      expect {}.to only_query(:users, :orders)
+      expect {}.to only_query(users: 1, orders: 2)
+      expect {}.to only_query(:orders, users: 0..)
+    end
+
+    it "fails on an unlisted table even when every listed count is right" do
+      stub_capture(users, orders, payments)
+      expect {}.to query(users: 1, orders: 1)
+      expect {
+        expect {}.to only_query(users: 1, orders: 1)
+      }.to fail_with(<<~MSG.chomp)
+        expected block to only query "users" exactly 1 time and "orders" exactly 1 time
+          users: 1 (ok)
+          orders: 1 (ok)
+          payments: 1 (not listed)
+          - #{users}  (users)
+          - #{orders}  (orders)
+          * #{payments}  (payments)
+      MSG
+    end
+
+    it "ignores queries with no tables" do
+      stub_capture(users, "SELECT 1")
+      expect {}.to only_query(:users)
+    end
+
+    it "takes a count chain for a single table" do
+      stub_capture(users, users)
+      expect {}.to only_query(:users).twice
+    end
+  end
+
+  describe "write_to_database" do
+    it "counts only writes" do
+      stub_capture(orders, insert_order)
+      expect {}.to write_to_database
+      expect {}.to write_to_database(:orders).once
+      expect {}.to write_to_database(orders: 1)
+      expect {}.not_to write_to_database(:users)
+    end
+
+    it "fails not_to with the writes marked" do
+      stub_capture(orders, insert_order)
+      expect {
+        expect {}.not_to write_to_database
+      }.to fail_with(<<~MSG.chomp)
+        expected block not to write to the database, but 1 of 2 queries did
+          - #{orders}  (orders)
+          * #{insert_order}  (orders)
+      MSG
+    end
+
+    it "fails when reads happen but no writes" do
+      stub_capture(orders)
+      expect {
+        expect {}.to write_to_database(:orders)
+      }.to fail_including('expected block to write to "orders", but it wrote to "orders" 0 times')
+    end
+  end
+
+  describe "make_queries" do
+    it "is query, for groups where let(:query) shadows the matcher" do
+      stub_capture(users)
+      expect {}.to make_queries(users: 1)
+      expect {}.not_to make_queries(:orders)
+    end
+  end
+
+  describe "the listing" do
+    it "shows binds and the call site" do
+      stub_capture(build_query(users, binds: [1, 1], backtrace: ["app/models/user.rb:3", "spec/user_spec.rb:9"]))
+      expect {
+        expect {}.not_to query
+      }.to fail_with(<<~MSG.chomp)
+        expected block not to query the database, but it made 1 query
+          * #{users}  [1, 1]  (users)
+              from app/models/user.rb:3
+      MSG
+    end
+  end
+
+  describe "refusals" do
+    it "refuses a count under not_to" do
+      stub_capture
+      expect {
+        expect {}.not_to query(:users).once
+      }.to raise_error(ArgumentError, "a count (exactly(1)) can't be used with not_to; use `to` with a count, or `not_to` without one")
+    end
+
+    it "refuses a hash under not_to and names the form to use" do
+      stub_capture
+      expect {
+        expect {}.not_to query(users: 1, Order => 2)
+      }.to raise_error(ArgumentError, /use `not_to query\(:users, :orders\)` to forbid those tables/)
+    end
+
+    it "refuses not_to only_query" do
+      stub_capture
+      expect {
+        expect {}.not_to only_query(:users)
+      }.to raise_error(ArgumentError, /only_query can't be used with not_to; use `not_to query\(:table\)`/)
+    end
+
+    it "refuses only_query with no tables" do
+      expect { only_query }.to raise_error(ArgumentError, /use `not_to query` to forbid every query/)
+    end
+
+    it "refuses a count chain across several tables, suggesting the hash" do
+      expect { query(:users, Order).twice }.to raise_error(
+        ArgumentError, "a count chain applies to one table; put per-table counts in a hash instead, e.g. `query(users: 2, orders: 2)`",
+      )
+      expect { write_to_database(orders: 1).once }.to raise_error(ArgumentError, /`write_to_database\(orders: 1\)`/)
+    end
+
+    it "rejects bad counts" do
+      expect { query.exactly("2") }.to raise_error(ArgumentError, /non-negative Integer, got "2"/)
+      expect { query.at_least(-1) }.to raise_error(ArgumentError, /non-negative Integer/)
+      expect { query(users: "1") }.to raise_error(ArgumentError, /count for :users .* got "1"/)
+      expect { query(users: 1.5..) }.to raise_error(ArgumentError, /count for :users/)
+    end
+
+    it "rejects bad targets and duplicates" do
+      expect { query(1) }.to raise_error(ArgumentError, /got 1/)
+      expect { query(User, :users) }.to raise_error(ArgumentError, '"users" is listed more than once')
+    end
+  end
+
+  describe "against a real database", :integration do
+    around do |example|
+      ActiveRecord::Base.transaction do
+        example.run
+        raise ActiveRecord::Rollback
+      end
+    end
+
+    before { skip_unless_capture }
+
+    let!(:user) { User.create!(name: "Ada") }
+
+    it "counts reads per table" do
+      expect { user.orders.to_a }.to query(Order).once
+      expect { User.find(user.id).orders.to_a }.to only_query(users: 1, orders: 1)
+    end
+
+    it "sees writes" do
+      expect { user.orders.create! }.to write_to_database(orders: 1)
+      expect { User.where(id: user.id).to_a }.not_to write_to_database
+    end
+
+    it "reports the real SQL on failure" do
+      expect {
+        expect { User.find(user.id) }.not_to query(User)
+      }.to fail_including('expected block not to query "users", but 1 of 1 query did', 'FROM "users"')
+    end
+
+    it "returns a Queries from capture_queries" do
+      queries = capture_queries { Order.where(user:).to_a }
+      expect(queries.tables).to eq ["orders"]
+    end
+  end
+end

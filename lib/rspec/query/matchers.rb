@@ -1,0 +1,50 @@
+require_relative "formatter"
+require_relative "query_matcher"
+require_relative "n_plus_one_matcher"
+
+module RSpec
+  module Matchers
+    # Asserts the block queries the database. Targets are table names (String or
+    # Symbol) or ActiveRecord models; a trailing hash gives per-table counts.
+    #
+    #   expect { cache.fetch(:user) }.not_to query
+    #   expect { User.first }.to query.once
+    #   expect { checkout }.to query(:users, Order)       # each of these, at least once
+    #   expect { checkout }.not_to query(:payments, :refunds)  # none of these
+    #   expect { checkout }.to query(users: 1, Order => 2..)
+    def query(*targets)
+      RSpec::Query::QueryMatcher.new(targets)
+    end
+
+    # For example groups where `let(:query)` shadows the matcher.
+    alias_method :make_queries, :query
+
+    # Like query, and no query touches an unlisted table.
+    #
+    #   expect { checkout }.to only_query(:users, :orders)
+    #   expect { checkout }.to only_query(users: 1, orders: 2)
+    def only_query(*targets)
+      RSpec::Query::QueryMatcher.new(targets, only: true)
+    end
+
+    # Like query, counting only inserts, updates and deletes.
+    #
+    #   expect { profile.show }.not_to write_to_database
+    #   expect { checkout }.to write_to_database(orders: 1, payments: 1)
+    def write_to_database(*targets)
+      RSpec::Query::QueryMatcher.new(targets, writes: true)
+    end
+
+    # Asserts the block repeats a read from the same call site.
+    #
+    #   expect { get :index }.not_to cause_n_plus_one
+    def cause_n_plus_one
+      RSpec::Query::NPlusOneMatcher.new
+    end
+
+    # Runs the block and returns its RSpec::Query::Queries.
+    def capture_queries(&)
+      RSpec::Query.capture(&)
+    end
+  end
+end
