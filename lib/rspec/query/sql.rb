@@ -12,6 +12,7 @@ module RSpec
         "INSERT" => :insert,
         "UPDATE" => :update,
         "DELETE" => :delete,
+        "TRUNCATE" => :delete,
       }.freeze
 
       # Unquoted words that can't be a table name or alias.
@@ -23,6 +24,12 @@ module RSpec
       ].to_set.freeze
 
       LITERALS = %i[string number placeholder].freeze
+
+      # Words skipped before the name in a :target or :named position
+      SKIP = {
+        target: %w[ONLY IGNORE LOW_PRIORITY],
+        named: %w[TABLE ONLY],
+      }.freeze
 
       module Lexicon
         private
@@ -46,7 +53,15 @@ module RSpec
 
       # Table names, unique, in first-seen order. CTE names are left out.
       def tables(sql)
-        TableWalker.new(tokenize(sql)).call
+        TableWalker.new(tokenize(sql)).call.first
+      end
+
+      # The tables a statement writes: INSERT/MERGE INTO, UPDATE (every table
+      # before SET), DELETE (the FROM list, or mysql's names before FROM) and
+      # TRUNCATE targets, including writes inside CTEs. Tables only read in a
+      # subquery, join or USING are left out.
+      def write_tables(sql)
+        TableWalker.new(tokenize(sql)).call.last
       end
 
       # :select, :insert, :update, :delete, or :other
@@ -208,12 +223,21 @@ module RSpec
           @state = nil
           @recursive = false
           @pending_cte = nil
+          # the write in progress: the frame depth it's at, and whether it
+          # runs until SET (UPDATE) or until its table list ends
+          @write = nil
+          @written = []
+          @delete_names = [] # mysql DELETE t1, t2 FROM ...: tables or aliases
+          @aliases = {}
+          @last = nil
         end
 
+        # [tables, written tables]
         def call
           i = 0
           i = step(i) while i < @tokens.size
-          @found
+          written = @written + @delete_names.map { |n| @aliases.fetch(n.downcase, n) }
+          [@found, written.uniq]
         end
 
         private
@@ -223,12 +247,31 @@ module RSpec
           tok = @tokens[i]
 
           case @state
-          when :into
-            # INTO t (cols): the paren is a column list, not a function call
+          when :target, :named
+            # a write target (never a CTE), or a name after TABLE: no function
+            # call follows, so INTO t (cols) is a column list
+            return i + 2 if @state == :target && word?(tok, "OR") # sqlite UPDATE OR IGNORE
+            return i + 1 if word?(tok, *SKIP.fetch(@state))
+
             if name?(tok)
               name, j = read_name(i)
-              record(name)
+              record(name, cte: @state != :target)
               @state = :after_table
+              return j
+            end
+          when :delete
+            return i + 1 if word?(tok, "LOW_PRIORITY", "QUICK", "IGNORE") || punct?(tok, ",")
+
+            if word?(tok, "FROM")
+              return transition(i, :target) if @delete_names.empty?
+
+              @write = nil
+              return transition(i, :table)
+            end
+
+            if name?(tok)
+              name, j = read_name(i)
+              @delete_names << name
               return j
             end
           when :table
@@ -257,7 +300,7 @@ module RSpec
           when :after_table
             return transition(i, :alias) if word?(tok, "AS")
             return transition(i, :table) if punct?(tok, ",")
-            return i + 1 if name?(tok) # bare alias
+            return alias!(i) if name?(tok) # bare alias
 
             if punct?(tok, "(") # column list: INSERT INTO t (a, b) or AS v(a, b)
               @stack << Frame.new(:expr, :after_table)
@@ -265,7 +308,7 @@ module RSpec
               return i + 1
             end
           when :alias
-            return transition(i, :after_table) if tok.type == :ident || tok.type == :word
+            return alias!(i) if tok.type == :ident || tok.type == :word
           when :cte_name
             if tok.type == :ident || tok.type == :word
               @pending_cte = tok.value.downcase
@@ -292,6 +335,7 @@ module RSpec
           end
 
           @state = nil
+          @write = nil if @write && !@write[:until_set] # its table list ended
           scan(i)
         end
 
@@ -315,18 +359,39 @@ module RSpec
           elsif word?(tok, "FROM")
             @state = :table unless distinct_from?(i)
           elsif word?(tok, "INTO")
-            @state = :into
+            start_write(:target)
           elsif word?(tok, "JOIN", "STRAIGHT_JOIN")
             @state = :table
           elsif word?(tok, "UPDATE")
-            # not FOR UPDATE, DO UPDATE, ON DUPLICATE KEY UPDATE
-            @state = :table unless i > 0 && word?(@tokens[i - 1], "FOR", "DO", "KEY")
+            # not FOR UPDATE, DO UPDATE, ON DUPLICATE KEY UPDATE, ON UPDATE CASCADE
+            start_write(:target, until_set: true) unless after?(i, "FOR", "DO", "KEY", "ON")
+          elsif word?(tok, "DELETE")
+            start_write(:delete) unless after?(i, "ON")
+          elsif word?(tok, "TRUNCATE")
+            start_write(:named)
+          elsif word?(tok, "SET")
+            @write = nil if @write && @write[:depth] == @stack.size
           elsif word?(tok, "USING")
             # DELETE ... USING t, not JOIN ... USING (col)
             @state = :table unless punct?(nxt, "(")
           end
 
           i + 1
+        end
+
+        def start_write(state, until_set: false)
+          @state = state
+          @write = { depth: @stack.size, until_set: }
+        end
+
+        def after?(i, *words)
+          i > 0 && word?(@tokens[i - 1], *words)
+        end
+
+        # AS x or a bare x after a table
+        def alias!(i)
+          @aliases[@tokens[i].value.downcase] ||= @last if @last
+          transition(i, :after_table)
         end
 
         def transition(i, state)
@@ -350,11 +415,14 @@ module RSpec
           [name, j]
         end
 
-        def record(name)
-          return if @ctes.include?(name.downcase) && !name.include?(".")
+        # cte: false for a write target, which is always a real table
+        def record(name, cte: true)
           return if name.empty?
+          return if cte && @ctes.include?(name.downcase) && !name.include?(".")
 
+          @last = name
           @found << name unless @found.include?(name)
+          @written << name if @write && @write[:depth] == @stack.size
         end
 
       end

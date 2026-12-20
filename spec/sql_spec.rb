@@ -79,6 +79,10 @@ RSpec.describe RSpec::Query::SQL do
     ["WITH d AS (DELETE FROM orders RETURNING *) INSERT INTO archived_orders SELECT * FROM d", %w[orders archived_orders], :insert],
     ["WITH s AS (SELECT id FROM users) UPDATE orders SET total = 0 WHERE user_id IN (SELECT id FROM s)", %w[users orders], :update],
     ["WITH s AS (SELECT id FROM users) DELETE FROM orders WHERE user_id IN (SELECT id FROM s)", %w[users orders], :delete],
+    # a CTE can't be a write target: these write the real table
+    ["WITH tags AS (SELECT 1) INSERT INTO tags (name) VALUES ('a')", %w[tags], :insert],
+    ["WITH users AS (SELECT * FROM orders) UPDATE users SET name = 'x'", %w[orders users], :update],
+    ["WITH payments AS (SELECT 1) DELETE FROM payments", %w[payments], :delete],
   ]
 
   corpus "schema-qualified and quoted names", [
@@ -158,6 +162,7 @@ RSpec.describe RSpec::Query::SQL do
     # hand-written
     ["UPDATE orders SET total = p.amount FROM payments p WHERE p.order_id = orders.id", %w[orders payments], :update],
     ["UPDATE orders o, users u SET o.total = 0 WHERE o.user_id = u.id", %w[orders users], :update],
+    ["UPDATE OR IGNORE orders SET total = 1", %w[orders], :update],
   ]
 
   corpus "deletes", [
@@ -168,6 +173,13 @@ RSpec.describe RSpec::Query::SQL do
     # hand-written
     ["DELETE FROM payments USING orders WHERE orders.id = payments.order_id", %w[payments orders], :delete],
     ["DELETE FROM ONLY payments WHERE amount = 0", %w[payments], :delete],
+  ]
+
+  corpus "truncate", [
+    ['TRUNCATE TABLE "tags"', %w[tags], :delete],
+    ["TRUNCATE TABLE `tags`", %w[tags], :delete],
+    # hand-written
+    ["TRUNCATE tags, comments", %w[tags comments], :delete],
   ]
 
   corpus "no tables", [
@@ -190,6 +202,77 @@ RSpec.describe RSpec::Query::SQL do
     ["WITH x AS (", [], :other],
     ["(((", [], :other],
   ]
+
+  # [sql, write_tables]
+  describe "write_tables" do
+    {
+      "inserts" => [
+        ['INSERT INTO "users" ("name") VALUES (?) RETURNING "id"', %w[users]],
+        ["INSERT INTO `users` (`name`) VALUES ('c')", %w[users]],
+        ['INSERT INTO "orders" ("id","total","user_id") VALUES (1, 5, 1) ON CONFLICT ("id") DO UPDATE SET "total"=excluded."total" RETURNING "id"', %w[orders]],
+        ["INSERT INTO `comments` (`body`,`post_id`) VALUES ('c', 1) AS `comments_values` ON DUPLICATE KEY UPDATE `body`=`comments`.`body`", %w[comments]],
+        # hand-written
+        ["INSERT INTO archived_orders (id, total) SELECT id, total FROM orders WHERE total = 0", %w[archived_orders]],
+        ["INSERT INTO tags (name) SELECT name FROM users ON CONFLICT DO NOTHING", %w[tags]],
+        ["INSERT OR REPLACE INTO tags (id, name) VALUES (1, 'x')", %w[tags]],
+        ["REPLACE INTO `tags` (`id`, `name`) VALUES (1, 'x')", %w[tags]],
+        ["MERGE INTO tags t USING users u ON t.id = u.id WHEN MATCHED THEN UPDATE SET name = u.name", %w[tags]],
+      ],
+      "updates" => [
+        ['UPDATE "orders" SET "total" = ? WHERE "orders"."user_id" = ?', %w[orders]],
+        ["UPDATE `users` SET `users`.`name` = 'z' WHERE `users`.`id` = 1", %w[users]],
+        ['UPDATE "orders" SET "total" = ? WHERE ("orders"."id") IN (SELECT "orders"."id" FROM "orders" INNER JOIN "users" ON "users"."id" = "orders"."user_id" WHERE "users"."name" = ?)', %w[orders]],
+        ['UPDATE "orders" AS "__active_record_update_alias" SET "total" = ? FROM "orders" INNER JOIN "users" ON "users"."id" = "orders"."user_id" WHERE "orders"."id" = "__active_record_update_alias"."id"', %w[orders]],
+        # mysql: every table before SET, since the SET list decides which are written
+        ["UPDATE `orders` INNER JOIN `users` ON `users`.`id` = `orders`.`user_id` SET `orders`.`total` = 8 WHERE `users`.`name` = 'a'", %w[orders users]],
+        # hand-written
+        ["UPDATE orders o, users u SET o.total = 0 WHERE o.user_id = u.id", %w[orders users]],
+        ["UPDATE orders SET total = (SELECT COUNT(*) FROM payments)", %w[orders]],
+        ["UPDATE orders SET total = p.amount FROM payments p WHERE p.order_id = orders.id", %w[orders]],
+        ["UPDATE ONLY orders SET total = 1", %w[orders]],
+        ["UPDATE OR IGNORE orders SET total = 1", %w[orders]],
+        ["UPDATE LOW_PRIORITY IGNORE orders SET total = 1", %w[orders]],
+      ],
+      "deletes" => [
+        ['DELETE FROM "payments" WHERE "payments"."amount" = ?', %w[payments]],
+        ['DELETE FROM "posts" WHERE "posts"."user_id" IN (SELECT "users"."id" FROM "users" WHERE "users"."name" = $1)', %w[posts]],
+        ["DELETE FROM `posts` WHERE `posts`.`user_id` IN (SELECT `users`.`id` FROM `users` WHERE `users`.`name` = 'a')", %w[posts]],
+        ["DELETE `payments` FROM `payments` INNER JOIN `orders` ON `orders`.`id` = `payments`.`order_id` WHERE `orders`.`total` = 0", %w[payments]],
+        # hand-written
+        ["DELETE p FROM payments p JOIN orders o ON o.id = p.order_id", %w[payments]],
+        ["DELETE FROM payments USING orders WHERE orders.id = payments.order_id", %w[payments]],
+        ["DELETE FROM ONLY payments WHERE amount = 0", %w[payments]],
+        ["DELETE FROM t1, t2 USING t1 JOIN t2 JOIN t3 WHERE t1.id = t2.id", %w[t1 t2]],
+      ],
+      "truncate" => [
+        ['TRUNCATE TABLE "tags"', %w[tags]],
+        ["TRUNCATE TABLE `tags`", %w[tags]],
+        ["TRUNCATE ONLY tags, comments RESTART IDENTITY CASCADE", %w[tags comments]],
+      ],
+      "CTEs" => [
+        ["WITH tags AS (SELECT 1) INSERT INTO tags (name) VALUES ('a')", %w[tags]],
+        ["WITH users AS (SELECT * FROM orders) UPDATE users SET name = 'x'", %w[users]],
+        ["WITH s AS (SELECT id FROM users) DELETE FROM orders WHERE user_id IN (SELECT id FROM s)", %w[orders]],
+        ["WITH d AS (DELETE FROM orders RETURNING *) INSERT INTO archived_orders SELECT * FROM d", %w[orders archived_orders]],
+        ["WITH u AS (UPDATE orders SET total = 1 RETURNING id) SELECT * FROM u", %w[orders]],
+      ],
+      "reads" => [
+        ['SELECT "users".* FROM "users" WHERE "users"."name" = $1 FOR UPDATE', []],
+        ["SELECT * FROM users FOR NO KEY UPDATE", []],
+        ['SELECT "posts".* FROM "posts" WHERE "posts"."user_id" IN (SELECT "users"."id" FROM "users")', []],
+        ['ALTER TABLE "tmp_a" ADD CONSTRAINT "fk" FOREIGN KEY ("user_id") REFERENCES "users" ("id") ON UPDATE CASCADE ON DELETE CASCADE', []],
+        ["BEGIN", []],
+      ],
+    }.each do |kind, cases|
+      context kind do
+        cases.each do |sql, writes|
+          it sql do
+            expect(described_class.write_tables(sql)).to eq writes
+          end
+        end
+      end
+    end
+  end
 
   describe "operation" do
     it "reads lowercase keywords and leading parens" do
@@ -302,6 +385,7 @@ RSpec.describe RSpec::Query::SQL do
         expect { described_class.operation(sql) }.not_to raise_error, sql
         expect { described_class.fingerprint(sql) }.not_to raise_error, sql
         expect { described_class.strip_comments(sql) }.not_to raise_error, sql
+        expect { described_class.write_tables(sql) }.not_to raise_error, sql
       end
     end
 

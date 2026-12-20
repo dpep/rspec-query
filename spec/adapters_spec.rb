@@ -55,6 +55,18 @@ RSpec.describe "SQL analysis on #{ActiveRecord::Base.connection.adapter_name}" d
     expect(analyzed { post.destroy }).to eq [[:delete, %w[posts]]]
   end
 
+  it "write_tables leaves out tables only read" do
+    writes = RSpec::Query.capture do
+      Post.where(user_id: User.where(name: "a").select(:id)).delete_all
+      Order.joins(:user).where(users: { name: "a" }).update_all(total: 8)
+      Comment.insert_all([{ body: "c", post_id: 1 }])
+    end.map { |q| RSpec::Query::SQL.write_tables(q.sql) }
+
+    # mysql's UPDATE ... JOIN lists every table before SET
+    update = ActiveRecord::Base.connection.adapter_name.match?(/mysql/i) ? %w[orders users] : %w[orders]
+    expect(writes).to eq [%w[posts], update, %w[comments]]
+  end
+
   it "has_many through-style join" do
     expect(analyzed { Payment.joins(:order).where(orders: { user_id: user.id }).to_a }).to eq [[:select, %w[payments orders]]]
   end
