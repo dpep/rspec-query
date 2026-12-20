@@ -6,6 +6,7 @@ require_relative "query/sql"
 require_relative "query/query"
 require_relative "query/queries"
 require_relative "query/capture"
+require_relative "query/matchers"
 
 module RSpec
   module Query

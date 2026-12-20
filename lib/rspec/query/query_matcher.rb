@@ -7,17 +7,6 @@ module RSpec
     class QueryMatcher
       include RSpec::Matchers::Composable
 
-      # Stand-ins for Queries#matching (lane B), shared with NPlusOneMatcher.
-      def self.pattern(pattern)
-        return pattern if pattern.is_a?(Regexp) || pattern.is_a?(String)
-
-        raise ArgumentError, "matching takes a Regexp or a String, got #{pattern.inspect}"
-      end
-
-      def self.narrow(queries, pattern)
-        Queries.new(queries.select { |query| pattern.is_a?(Regexp) ? pattern.match?(query.sql) : query.sql.include?(pattern) })
-      end
-
       # A target's key: a Regexp stays a pattern; anything else is a table name.
       def self.key(target)
         target.is_a?(Regexp) ? target : RSpec::Query.table_name(target)
@@ -55,7 +44,8 @@ module RSpec
 
       # Narrows to queries whose SQL matches: a Regexp, or a String substring.
       def matching(pattern)
-        @pattern = self.class.pattern(pattern)
+        Queries.new.matching(pattern) # raises now on a bad pattern, not when the block runs
+        @pattern = pattern
         return self unless @only
 
         regexp = @pattern.is_a?(Regexp) ? @pattern : Regexp.new(Regexp.escape(@pattern))
@@ -122,7 +112,7 @@ module RSpec
       def capture(block)
         @queries = RSpec::Query.capture(&block)
         @scope = @writes ? @queries.writes : @queries
-        @scope = self.class.narrow(@scope, @pattern) if @pattern
+        @scope = @scope.matching(@pattern) if @pattern
       end
 
       def expect_target(target, count)

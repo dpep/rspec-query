@@ -331,7 +331,7 @@ RSpec.describe RSpec::Query::QueryMatcher do
     end
 
     it "rejects other patterns" do
-      expect { query.matching(:orders) }.to raise_error(ArgumentError, "matching takes a Regexp or a String, got :orders")
+      expect { query.matching(:orders) }.to raise_error(ArgumentError, "expected a Regexp or String, got :orders")
     end
   end
 
@@ -409,8 +409,6 @@ RSpec.describe RSpec::Query::QueryMatcher do
         raise ActiveRecord::Rollback
       end
     end
-
-    before { skip_unless_capture }
 
     let!(:user) { User.create!(name: "Ada") }
 

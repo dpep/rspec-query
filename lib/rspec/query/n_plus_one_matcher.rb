@@ -19,7 +19,8 @@ module RSpec
 
       # Only groups whose SQL matches: a Regexp, or a String substring.
       def matching(pattern)
-        @pattern = QueryMatcher.pattern(pattern)
+        Queries.new.matching(pattern) # raises now on a bad pattern, not when the block runs
+        @pattern = pattern
         self
       end
 
@@ -60,7 +61,7 @@ module RSpec
 
       def wanted?(group)
         return false if @targets.any? && group.none? { |query| @targets.any? { |key| QueryMatcher.hit?(query, key) } }
-        return false if @pattern && QueryMatcher.narrow(group, @pattern).empty?
+        return false if @pattern && group.matching(@pattern).empty?
 
         true
       end

@@ -4,19 +4,13 @@ RSpec.describe RSpec::Query::NPlusOneMatcher do
   let(:post_query) { build_query(posts, binds: [1], backtrace: loop_site) }
   let(:users) { build_query('SELECT "users".* FROM "users"') }
 
-  # n_plus_ones is lane B's; these specs pin the matcher, not the grouping rule.
-  def stub_groups(queries, groups)
-    allow(queries).to receive(:n_plus_ones).and_return(groups.map { |group| RSpec::Query::Queries.new(group) })
-  end
-
   it "passes not_to when nothing repeats" do
-    stub_groups(stub_capture(users, post_query), [])
+    stub_capture(users, post_query)
     expect {}.not_to cause_n_plus_one
   end
 
   it "reports each group with its count, fingerprint and call site" do
-    queries = stub_capture(users, post_query, post_query, post_query)
-    stub_groups(queries, [[post_query] * 3])
+    stub_capture(users, post_query, post_query, post_query)
 
     expect {
       expect {}.not_to cause_n_plus_one
@@ -29,12 +23,12 @@ RSpec.describe RSpec::Query::NPlusOneMatcher do
   end
 
   it "can pin a known N+1" do
-    stub_groups(stub_capture(post_query, post_query), [[post_query] * 2])
+    stub_capture(post_query, post_query)
     expect {}.to cause_n_plus_one
   end
 
   it "lists the queries when a pinned N+1 goes away" do
-    stub_groups(stub_capture(users), [])
+    stub_capture(users)
     expect {
       expect {}.to cause_n_plus_one
     }.to fail_with(<<~MSG.chomp)
@@ -44,7 +38,7 @@ RSpec.describe RSpec::Query::NPlusOneMatcher do
   end
 
   it "says so when no queries were made" do
-    stub_groups(stub_capture, [])
+    stub_capture
     expect {
       expect {}.to cause_n_plus_one
     }.to fail_with("expected block to cause N+1 queries, but no queries were made")
@@ -55,8 +49,7 @@ RSpec.describe RSpec::Query::NPlusOneMatcher do
     let(:comment_query) { build_query(comments, backtrace: ["app/views/posts/show.html.erb:9"]) }
 
     before do
-      queries = stub_capture(post_query, post_query, comment_query, comment_query)
-      stub_groups(queries, [[post_query] * 2, [comment_query] * 2])
+      stub_capture(post_query, post_query, comment_query, comment_query)
     end
 
     it "keeps only the groups on the given tables or models" do
@@ -92,7 +85,7 @@ RSpec.describe RSpec::Query::NPlusOneMatcher do
     it "rejects an empty or invalid narrowing" do
       expect { cause_n_plus_one.on }.to raise_error(ArgumentError, /at least one table, model or pattern/)
       expect { cause_n_plus_one.on(1) }.to raise_error(ArgumentError, /got 1/)
-      expect { cause_n_plus_one.matching(1) }.to raise_error(ArgumentError, /Regexp or a String/)
+      expect { cause_n_plus_one.matching(1) }.to raise_error(ArgumentError, /Regexp or String/)
     end
   end
 
@@ -102,13 +95,6 @@ RSpec.describe RSpec::Query::NPlusOneMatcher do
         example.run
         raise ActiveRecord::Rollback
       end
-    end
-
-    before do
-      skip_unless_capture
-      RSpec::Query::Queries.new.n_plus_ones
-    rescue NotImplementedError
-      skip "needs n_plus_ones (lane B)"
     end
 
     before do

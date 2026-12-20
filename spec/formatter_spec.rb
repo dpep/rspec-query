@@ -27,4 +27,11 @@ RSpec.describe RSpec::Query::Formatter do
         .gsub(/^/, "  ")
     end
   end
+
+  describe "Queries#inspect" do
+    it "lists the queries, so a failing expect(queries) is readable" do
+      expect(RSpec::Query::Queries.new([none]).inspect).to eq "#<RSpec::Query::Queries size=1>\n  - SELECT 1  (no tables)"
+      expect(RSpec::Query::Queries.new.inspect).to eq "#<RSpec::Query::Queries size=0>"
+    end
+  end
 end

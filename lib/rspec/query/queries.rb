@@ -35,6 +35,10 @@ module RSpec
         Queries.new(@queries.select { |q| matches.call(q.sql) })
       end
 
+      def inspect
+        ["#<RSpec::Query::Queries size=#{size}>", (Formatter.list(self) unless empty?)].compact.join("\n")
+      end
+
       # One Queries per N+1: reads repeated from an identical call stack.
       def n_plus_ones
         reads.group_by { |q| [q.fingerprint, q.backtrace] }
