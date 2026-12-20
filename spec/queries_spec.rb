@@ -16,6 +16,28 @@ RSpec.describe RSpec::Query::Queries do
     expect(queries.reads.touching(:users)).to be_a(described_class)
   end
 
+  describe "writes" do
+    let(:delete_by_subquery) { query('DELETE FROM "posts" WHERE "user_id" IN (SELECT "id" FROM "users")') }
+    let(:writable_cte) { query('WITH u AS (UPDATE "orders" SET "total" = 0 RETURNING "id") SELECT * FROM u') }
+
+    it "are the statements that write a table, whatever their operation" do
+      expect(writable_cte).to be_write
+      expect(writable_cte).not_to be_read
+      expect(writable_cte.operation).to eq :select
+      expect(described_class.new([select_users, writable_cte]).writes.to_a).to eq [writable_cte]
+    end
+
+    it "touch only the tables they write" do
+      writes = described_class.new([delete_by_subquery, insert_order]).writes
+
+      expect(writes.touching(:posts).to_a).to eq [delete_by_subquery]
+      expect(writes.touching(:users)).to be_empty
+      expect(writes.select(&:write?).touching(:users)).to be_empty
+      expect(writes.tables).to eq %w[posts orders]
+      expect(described_class.new([delete_by_subquery]).touching(:users).to_a).to eq [delete_by_subquery]
+    end
+  end
+
   it "matches a schema-qualified table against its bare name, either way round" do
     qualified = query('SELECT * FROM "public"."users"')
     queries = described_class.new([qualified, select_orders, query('SELECT * FROM "audit"."users"')])

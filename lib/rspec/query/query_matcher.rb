@@ -12,8 +12,8 @@ module RSpec
         target.is_a?(Regexp) ? target : RSpec::Query.table_name(target)
       end
 
-      def self.hit?(query, key)
-        key.is_a?(Regexp) ? key.match?(query.sql) : query.touches?(key)
+      def self.hit?(query, key, writes: false)
+        key.is_a?(Regexp) ? key.match?(query.sql) : query.touches?(key, writes:)
       end
 
       # A key as written in a call: `:users`, `/x/`.
@@ -93,7 +93,7 @@ module RSpec
         @actual = @expected.keys.to_h { |key| [key, hits(key).size] }
         @failing = @expected.reject { |key, count| satisfied?(count, @actual[key]) }.keys
         @unlisted = @only ? @scope.reject { |query| listed?(query) } : []
-        @marked = @scope.select { |query| @unlisted.include?(query) || @failing.any? { |key| self.class.hit?(query, key) } }
+        @marked = @scope.select { |query| @unlisted.include?(query) || @failing.any? { |key| self.class.hit?(query, key, writes: @writes) } }
         @failing.empty? && @unlisted.empty?
       end
 
@@ -102,7 +102,7 @@ module RSpec
         refuse_negation!
         capture(block)
 
-        @marked = @expected.empty? ? @scope.to_a : @scope.select { |query| @expected.keys.any? { |key| self.class.hit?(query, key) } }
+        @marked = @expected.empty? ? @scope.to_a : @scope.select { |query| @expected.keys.any? { |key| self.class.hit?(query, key, writes: @writes) } }
         @marked.empty?
       end
 
@@ -152,7 +152,7 @@ module RSpec
       end
 
       def hits(key)
-        @scope.select { |query| self.class.hit?(query, key) }
+        @scope.select { |query| self.class.hit?(query, key, writes: @writes) }
       end
 
       # only_query: a query is listed if it matches a listed pattern, or touches only listed tables.

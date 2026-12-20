@@ -233,6 +233,20 @@ RSpec.describe RSpec::Query::QueryMatcher do
   end
 
   describe "write_to_database" do
+    let(:delete_by_subquery) { 'DELETE FROM "posts" WHERE "user_id" IN (SELECT "users"."id" FROM "users")' }
+
+    it "counts only the tables a write writes, not ones it reads" do
+      stub_capture(delete_by_subquery)
+      expect {}.not_to write_to_database(:users)
+      expect {}.to write_to_database(posts: 1, users: 0)
+      expect {
+        expect {}.to write_to_database(:users)
+      }.to fail_with(<<~MSG.chomp)
+        expected block to write to "users", but it wrote to "users" 0 times
+          - #{delete_by_subquery}  (posts, users)
+      MSG
+    end
+
     it "counts only writes" do
       stub_capture(orders, insert_order)
       expect {}.to write_to_database
@@ -537,6 +551,13 @@ RSpec.describe RSpec::Query::QueryMatcher do
     it "sees writes" do
       expect { user.orders.create! }.to write_to_database(orders: 1)
       expect { User.where(id: user.id).to_a }.not_to write_to_database
+    end
+
+    it "doesn't count a table a write only reads" do
+      expect { Post.where(user_id: User.where(name: "u").select(:id)).delete_all }.not_to write_to_database(:users)
+      expect {
+        expect { Post.where(user_id: User.where(name: "u").select(:id)).delete_all }.to write_to_database(:users)
+      }.to fail_including('expected block to write to "users", but it wrote to "users" 0 times')
     end
 
     it "reports the real SQL on failure" do

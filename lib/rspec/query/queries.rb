@@ -1,11 +1,13 @@
 module RSpec
   module Query
     # The queries a block made. Narrowing methods return Queries, so they chain.
+    # After #writes, tables and touching mean the tables written.
     class Queries
       include Enumerable
 
-      def initialize(queries = [])
+      def initialize(queries = [], writes: false)
         @queries = queries.to_a.freeze
+        @writes = writes
       end
 
       def each(&) = @queries.each(&)
@@ -18,23 +20,23 @@ module RSpec
       def select(&block)
         return enum_for(:select) unless block
 
-        Queries.new(@queries.select(&block))
+        narrow(@queries.select(&block))
       end
       alias_method :filter, :select
 
       def reject(&block)
         return enum_for(:reject) unless block
 
-        Queries.new(@queries.reject(&block))
+        narrow(@queries.reject(&block))
       end
 
-      def tables = @queries.flat_map(&:tables).uniq
+      def tables = @queries.flat_map { |q| @writes ? q.write_tables : q.tables }.uniq
       def reads = Queries.new(@queries.select(&:read?))
-      def writes = Queries.new(@queries.select(&:write?))
+      def writes = Queries.new(@queries.select(&:write?), writes: true)
 
       def touching(target)
         table = RSpec::Query.table_name(target)
-        Queries.new(@queries.select { |q| q.touches?(table) })
+        narrow(@queries.select { |q| q.touches?(table, writes: @writes) })
       end
 
       # A Regexp, or a String matched as a substring of the SQL.
@@ -46,7 +48,7 @@ module RSpec
           else raise ArgumentError, "expected a Regexp or String, got #{pattern.inspect}"
           end
 
-        Queries.new(@queries.select { |q| matches.call(q.sql) })
+        narrow(@queries.select { |q| matches.call(q.sql) })
       end
 
       def inspect
@@ -60,6 +62,10 @@ module RSpec
           .select { |group| group.size > 1 }
           .map { |group| Queries.new(group) }
       end
+
+      private
+
+      def narrow(queries) = Queries.new(queries, writes: @writes)
     end
   end
 end

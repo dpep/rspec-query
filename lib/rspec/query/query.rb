@@ -1,7 +1,7 @@
 module RSpec
   module Query
     # One captured query.
-    Query = Data.define(:sql, :name, :binds, :cached, :operation, :tables, :fingerprint, :backtrace, :batch) do
+    Query = Data.define(:sql, :name, :binds, :cached, :operation, :tables, :write_tables, :fingerprint, :backtrace, :batch) do
       def self.from_payload(payload, backtrace: [], batch: false)
         sql = payload[:sql]
         binds = payload[:type_casted_binds]
@@ -14,6 +14,7 @@ module RSpec
           cached: payload[:cached] == true,
           operation: SQL.operation(sql),
           tables: SQL.tables(sql),
+          write_tables: SQL.write_tables(sql),
           fingerprint: SQL.fingerprint(sql),
           backtrace:,
           batch:,
@@ -21,8 +22,10 @@ module RSpec
       end
 
       def cached? = cached
-      def read? = operation == :select
-      def write? = %i[insert update delete].include?(operation)
+      # A write is any statement that writes a table, so a writable CTE in a
+      # SELECT is one; operation stays the leading statement, for display.
+      def write? = write_tables.any?
+      def read? = operation == :select && !write?
       def source = backtrace.first
 
       # Issued by ActiveRecord's batch iteration (find_each, in_batches), not by app code.
@@ -32,7 +35,10 @@ module RSpec
       # (and each repeat of a one-line block) shares one call stack.
       def call_stack = backtrace.uniq
 
-      def touches?(table) = tables.any? { |t| RSpec::Query.same_table?(table, t) }
+      # writes: only the tables the query writes, not ones it reads in a subquery or join.
+      def touches?(table, writes: false)
+        (writes ? write_tables : tables).any? { |t| RSpec::Query.same_table?(table, t) }
+      end
     end
   end
 end
