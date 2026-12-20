@@ -435,6 +435,18 @@ RSpec.describe RSpec::Query::QueryMatcher do
       expect {}.to make_queries(users: 1)
       expect {}.not_to make_queries(:orders)
     end
+
+    it "names make_queries in its refusals, as query is shadowed" do
+      stub_capture
+      expect { make_queries(:users).at_least(1).at_most(3) }.to raise_error(
+        ArgumentError, "make_queries already has a count, at_least(1); for a range, use a hash: `make_queries(users: 1..3)`",
+      )
+      expect { make_queries(:users, :orders).once }.to raise_error(ArgumentError, /e.g. `make_queries\(users: 1, orders: 1\)`/)
+      expect { expect {}.not_to make_queries(users: 1) }.to raise_error(
+        ArgumentError, "counts can't be used with not_to; use `not_to make_queries(:users)` to forbid those, or `to` with the counts you expect",
+      )
+      expect { expect(1).to make_queries }.to raise_error(ArgumentError, "make_queries needs a block: `expect { ... }.to make_queries(...)`")
+    end
   end
 
   describe "the listing" do

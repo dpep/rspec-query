@@ -17,8 +17,10 @@ module RSpec
       RSpec::Query::QueryMatcher.new(targets)
     end
 
-    # For example groups where `let(:query)` shadows the matcher.
-    alias_method :make_queries, :query
+    # query, for example groups where `let(:query)` shadows the matcher.
+    def make_queries(*targets)
+      RSpec::Query::QueryMatcher.new(targets, name: "make_queries")
+    end
 
     # Like query, and no query touches an unlisted table.
     #

@@ -41,8 +41,10 @@ module RSpec
                              "to require both, use `matching(#{both.inspect})`"
       end
 
-      def initialize(targets, only: false, writes: false)
+      # name: what the caller wrote, for messages that suggest a rewrite.
+      def initialize(targets, only: false, writes: false, name: nil)
         targets = targets.dup
+        @name = name
         counts = targets.last.is_a?(Hash) ? targets.pop : {}
         @only = only
         @writes = writes
@@ -295,6 +297,7 @@ module RSpec
       def narrowed? = @writes || @pattern
 
       def matcher_name
+        return @name if @name
         return "write_to_database" if @writes
 
         @only ? "only_query" : "query"
