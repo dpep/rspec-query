@@ -11,4 +11,4 @@
 - table detection handles joins, subqueries, CTEs, comma joins, schema-qualified names, DDL, TRUNCATE (as a delete), query-log comments, non-ASCII literals, postgres dollar quotes, and UPDATE..FROM / DELETE..USING on sqlite, postgres and mysql
 - patterns ignore SQL comments, so query-log tags can't satisfy them
 - schema, transaction and query-cache noise is ignored by default (`RSpec::Query.ignore`), and changes to the list last for the example, group or suite that made them
-- depends on activerecord, rspec-core and rspec-expectations; supports ActiveRecord 7.1 through 8.1 on Ruby 3.2 and later
+- depends on activerecord, rspec-core and rspec-expectations; supports ActiveRecord 7.1 through 8.1 on Ruby 3.3 and later

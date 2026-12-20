@@ -428,7 +428,7 @@ payload's `connection` can become a field without changing anything else.
 - **`spec/adapters_spec.rb`** runs real AR operations through `capture_queries`
   on sqlite, and on postgres or mysql when `DATABASE_URL` is set. It earns its
   place: correct tables on real adapter output is the gem's central claim.
-- **CI** runs Ruby 3.2 through 4.0 on AR 8.1, the `gemfiles/` for AR 7.1, 7.2
+- **CI** runs Ruby 3.3 through 4.0 on AR 8.1, the `gemfiles/` for AR 7.1, 7.2
   and 8.0, and one job each for postgres and mysql.
 
 ## File layout
