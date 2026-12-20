@@ -1,30 +1,33 @@
 require "active_record"
 
-ActiveRecord::Base.establish_connection(adapter: "sqlite3", database: ":memory:")
+# CI's postgres and mysql jobs set DATABASE_URL
+ActiveRecord::Base.establish_connection(
+  ENV.fetch("DATABASE_URL") { { adapter: "sqlite3", database: ":memory:" } },
+)
 ActiveRecord::Migration.verbose = false
 
 ActiveRecord::Schema.define do
-  create_table :users do |t|
+  create_table :users, force: true do |t|
     t.string :name
   end
 
-  create_table :posts do |t|
+  create_table :posts, force: true do |t|
     t.references :user
     t.string :title
   end
 
-  create_table :comments do |t|
+  create_table :comments, force: true do |t|
     t.references :post
     t.references :user
     t.string :body
   end
 
-  create_table :orders do |t|
+  create_table :orders, force: true do |t|
     t.references :user
     t.integer :total, default: 0
   end
 
-  create_table :payments do |t|
+  create_table :payments, force: true do |t|
     t.references :order
     t.integer :amount, default: 0
   end

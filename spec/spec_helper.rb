@@ -24,6 +24,14 @@ RSpec.configure do |config|
     # verify existence of stubbed methods
     mocks.verify_partial_doubles = true
   end
+
+  # specs may mutate the global ignore list
+  config.around do |example|
+    ignore = RSpec::Query.ignore.dup
+    example.run
+  ensure
+    RSpec::Query.ignore.replace(ignore)
+  end
 end
 
 Dir["./spec/support/**/*.rb"].sort.each { |f| require f }
