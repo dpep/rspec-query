@@ -1,4 +1,4 @@
-## Unreleased
+## 0.1.0 (2026-12-20)
 - initial release
 - `query(*targets)` (and `make_queries`, for groups that shadow `query`): assert a block queries the database, given tables, models, Regexps on the SQL, or a hash of per-target counts (Integer or Range). Is the matcher wherever `query` would be Capybara's (feature and system specs, or any group including `Capybara::DSL`); a user's own `query` helper, `let` or `def` wins
 - targets match schema-qualified table names by their last part; abstract classes and STI subclasses are refused, since their queries can't be told apart
