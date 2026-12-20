@@ -7,7 +7,7 @@ module RSpec
     # Runs a block and returns the Queries it made.
     module Capture
       LIB_DIR = File.realpath("../..", __dir__) + "/"
-      BIN_DIRS = [Gem.bindir, RbConfig::CONFIG["bindir"]].uniq.map { |dir| "#{dir}/" }.freeze
+      RSPEC_CORE = %r{/lib/rspec/core/}
       IGNORABLE = %i[schema transaction cached].freeze
 
       # Keeps app and spec frames. BacktraceCleaner.new already silences gems,
@@ -15,8 +15,6 @@ module RSpec
       # No path filters: they run before silencers, which then see relative paths.
       CLEANER = ActiveSupport::BacktraceCleaner.new.tap do |cleaner|
         cleaner.add_silencer { |line| line.start_with?(LIB_DIR) }
-        # gem executables (bin/rspec, bin/bundle), which the gem silencer misses
-        cleaner.add_silencer { |line| line.start_with?(*BIN_DIRS) }
       end
 
       module_function
@@ -67,7 +65,15 @@ module RSpec
       # App frames as real paths, relative to ROOT. Never reads the current
       # directory: the block may change it, or delete it.
       def clean(lines)
-        CLEANER.clean(lines.map { |line| realpath(line) }).map { |line| line.delete_prefix("#{ROOT}/") }
+        lines = lines.map { |line| realpath(line) }
+        CLEANER.clean(drop_launcher(lines)).map { |line| line.delete_prefix("#{ROOT}/") }
+      end
+
+      # Frames outward of RSpec's outermost frame started the run (bin/rspec,
+      # bundle exec, rake), wherever they're installed.
+      def drop_launcher(lines)
+        outermost = lines.rindex { |line| line.match?(RSPEC_CORE) }
+        outermost ? lines[0...outermost] : lines
       end
 
       # "path:line" with the path resolved, relative ones against LAUNCH_DIR.

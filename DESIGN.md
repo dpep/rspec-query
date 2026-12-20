@@ -313,7 +313,9 @@ The callback cleans `caller` with one module-level
 `<internal:` frames. It adds:
 
 - a silencer for this gem's own `lib/`, needed when the gem loads from a path;
-- a silencer for gem executables (`bin/rspec`), which the gem silencer misses;
+- a cut of every frame outward of the outermost rspec-core frame: whatever
+  launched the run (an app binstub, a gem's `bin/rspec`, `bundle exec`), wherever
+  it's installed;
 - after cleaning, frames are real paths with the project root stripped.
 
 The project root is the nearest directory, from the launch directory up, that

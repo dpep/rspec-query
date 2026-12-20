@@ -100,12 +100,28 @@ RSpec.describe RSpec::Query::Capture do
       end
     end
 
-    it "drops gem executables installed under the working directory, as with vendor/bundle" do
-      stub_const("#{described_class}::BIN_DIRS", ["#{Dir.pwd}/vendor/bundle/bin/"])
+    describe "launcher frames, outward of RSpec's runner" do
+      let(:root) { described_class::ROOT }
+      let(:rspec_core) { File.dirname(RSpec::Core::Runner.method(:run).source_location.first) }
 
-      frames = ["#{Dir.pwd}/spec/x_spec.rb:1", "#{Dir.pwd}/vendor/bundle/bin/rspec:25"]
+      it "drops them wherever they live: an app binstub, or a gem bin dir" do
+        frames = [
+          "#{root}/spec/x_spec.rb:1",
+          "#{rspec_core}/example.rb:263",
+          "#{root}/spec/support/around.rb:3",
+          "#{rspec_core}/runner.rb:45",
+          "#{root}/bin/rspec:16",
+          "/home/me/.gem/ruby/3.4.0/bin/rspec:25",
+        ]
 
-      expect(described_class.clean(frames)).to eq ["spec/x_spec.rb:1"]
+        expect(described_class.clean(frames)).to eq ["spec/x_spec.rb:1", "spec/support/around.rb:3"]
+      end
+
+      it "keeps every frame of a stack RSpec isn't on, such as a server thread's" do
+        frames = ["#{root}/app/views/index.html.erb:2", "#{root}/bin/server:4"]
+
+        expect(described_class.clean(frames)).to eq ["app/views/index.html.erb:2", "bin/server:4"]
+      end
     end
   end
 
