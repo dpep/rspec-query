@@ -1,14 +1,14 @@
 ## Unreleased
 - initial release
-- `query(*targets)` (alias `make_queries`): assert a block queries the database, given tables, models, Regexps on the SQL, or a hash of per-target counts (Integer or Range). Works in feature and system specs alongside Capybara
+- `query(*targets)` (and `make_queries`, for groups that shadow `query`): assert a block queries the database, given tables, models, Regexps on the SQL, or a hash of per-target counts (Integer or Range). Is the matcher wherever `query` would be Capybara's (feature and system specs, or any group including `Capybara::DSL`); a user's own `query` helper, `let` or `def` wins
 - targets match schema-qualified table names by their last part; abstract classes and STI subclasses are refused, since their queries can't be told apart
 - `only_query(*targets)`: like `query`, and fails if any query touches an unlisted table. A table-less SELECT is allowed; other table-less statements are unlisted
 - `write_to_database(*targets)`: like `query`, counting only the statements that write each table (a table read in a subquery or join doesn't count)
 - count chains (`once`, `twice`, `exactly`, `at_least`, `at_most`, `times`) and `.matching(pattern)` to narrow by SQL, each used at most once
-- `cause_n_plus_one`: repeated reads from the same call stack, recursion included and `find_each`/`in_batches` loads excluded, narrowed with `.on(*targets)` and `.matching(pattern)`
+- `cause_n_plus_one`: repeated reads from the same call stack, recursion included; only a batch's first page counts, so a `find_each` run once per record is caught, narrowed with `.on(*targets)` and `.matching(pattern)`
 - `capture_queries { }` returns the block's queries for custom assertions, with `tables`, `reads`, `writes`, `touching`, `matching`, `select`/`filter`/`reject`, `last` and `n_plus_ones`
 - failure messages list every query with its binds, tables and call site, marking the ones that caused the failure
 - table detection handles joins, subqueries, CTEs, comma joins, schema-qualified names, DDL, TRUNCATE (as a delete), query-log comments, non-ASCII literals, postgres dollar quotes, and UPDATE..FROM / DELETE..USING on sqlite, postgres and mysql
 - patterns ignore SQL comments, so query-log tags can't satisfy them
-- schema, transaction and query-cache noise is ignored by default (`RSpec::Query.ignore`), and changes to the list reset after each example
+- schema, transaction and query-cache noise is ignored by default (`RSpec::Query.ignore`), and changes to the list last for the example, group or suite that made them
 - depends on activerecord, rspec-core and rspec-expectations; supports ActiveRecord 7.1 through 8.1 on Ruby 3.2 and later

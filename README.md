@@ -25,12 +25,14 @@ and system specs.
   the first time and your own lookups (`Post.first.id`). That can make
   `to query(:users)` pass for the wrong reason. Load setup before the block, or
   use `let!`.
-- **A `let(:query)` hides the matcher.** You'll see
-  `wrong number of arguments (given 1, expected 0)`. Use
+- **Your own `query` hides the matcher.** A `let(:query)` or `def query` wins,
+  and you'll see `wrong number of arguments (given 1, expected 0)`. Use
   [`make_queries`](#make_queries) in that group.
 - **Transactions and cache hits don't count.** BEGIN, COMMIT, savepoints and
   query-cache hits never reach a count or an `at_most`. See
   [Ignored queries](#ignored-queries).
+
+The first one, in practice:
 
 ```ruby
 RSpec.describe "loading a user's posts" do
@@ -108,6 +110,10 @@ expect { dashboard }.to query(orders: 1..3, /COUNT\(/ => 1)
 expect { checkout }.to query(:users, payments: 1)  # a bare target means "at least once"
 ```
 
+`not_to` doesn't take a count or a hash, and raises if given one: it's unclear
+whether `not_to query(:users).once` means "never" or "any number but one". Say
+the count you expect instead, with `to`.
+
 
 ## only_query
 
@@ -165,6 +171,13 @@ expect { Post.where(user_id: User.select(:id)).delete_all }.not_to write_to_data
 TRUNCATE counts as a delete from each table it names, and a writable CTE
 (`WITH d AS (DELETE ...)`) counts as a write.
 
+There's no `only_` form. To check a block writes only to certain tables,
+whatever it reads, use [`capture_queries`](#capture_queries):
+
+```ruby
+expect(capture_queries { checkout }.writes.tables).to contain_exactly("orders", "payments")
+```
+
 
 ## Narrowing with matching
 
@@ -206,16 +219,6 @@ queries instead.
 expect { checkout }.to query(:users).and write_to_database(:payments)
 ```
 
-A few common shapes:
-
-```ruby
-# bound the total number of queries
-expect { checkout }.to query.at_most(4).times
-
-# writes only to these tables, whatever it reads
-expect(capture_queries { checkout }.writes.tables).to contain_exactly("orders", "payments")
-```
-
 
 ## Failure messages
 
@@ -246,18 +249,6 @@ Each entry shows the SQL, its binds, the tables it touched, and the nearest
 line of your code that ran it.
 
 
-## Negation
-
-`not_to` doesn't take a count or a hash, and raises if given one: it's unclear
-whether `not_to query(:users).once` means "never" or "any number but one". Say
-the count you expect instead:
-
-```ruby
-expect { checkout }.to query(:users).once
-expect { user.name }.not_to query(:users)
-```
-
-
 ## cause_n_plus_one
 
 ```ruby
@@ -267,7 +258,7 @@ expect { User.all.each { |user| user.posts.to_a } }.not_to cause_n_plus_one
 ```
 expected block not to cause N+1 queries, but found 1:
   2x SELECT "posts".* FROM "posts" WHERE "posts"."user_id" = ?
-      from spec/users_spec.rb:185
+      from spec/users_spec.rb:172
 ```
 
 `found 1` is the number of N+1s; `2x` is how often that one query ran.
@@ -291,9 +282,17 @@ expect { Post.includes(:comments).each { |post| post.comments.count } }.to cause
 expect { Post.includes(:comments).each { |post| post.comments.size } }.not_to cause_n_plus_one
 ```
 
-The loads that `find_each` and `in_batches` issue for each batch aren't N+1s. A
-query your block makes once per batch still is. To set those aside, narrow with
-`.on`.
+`find_each` and `in_batches` load a page at a time. A batch's first page counts
+like any other read, so a `find_each` run once per record is an N+1. Only the later
+pages, which pick up where the last one stopped, are exempt:
+
+```ruby
+expect { User.all.each { |user| user.posts.find_each(&:title) } }.to cause_n_plus_one
+expect { User.find_each(batch_size: 1, &:name) }.not_to cause_n_plus_one
+```
+
+A query inside the `find_each` or `in_batches` block is still an N+1. To set
+those aside, narrow with `.on`.
 
 `.on` narrows to N+1s that touch the given tables or models or match the given
 patterns. List every target in one call. `.matching` narrows by SQL:
@@ -377,8 +376,9 @@ RSpec::Query.ignore << /pg_try_advisory_lock/
 RSpec::Query.ignore.delete(:cached)
 ```
 
-The list resets after each example, so set it in `spec_helper.rb`. A change
-inside an example lasts only for that example.
+A change lasts for the scope that made it: an example (or `before(:each)`), a
+group and its nested groups (`before(:context)`), or the whole suite (load time,
+such as `spec_helper.rb`, or `before(:suite)`).
 
 A `load_async` query that runs on a background executor counts in the block
 that uses its result, not the one that started it. Rails' own query
@@ -387,8 +387,9 @@ assertions see it the same way.
 
 ## make_queries
 
-`make_queries` is an alias for `query`, for example groups that already define
-`query`:
+`make_queries` is `query` under another name, for example groups that define
+their own `query`. It takes the same targets, counts and chains, and its
+argument errors say `make_queries`.
 
 ```ruby
 RSpec.describe SearchQuery do
@@ -400,13 +401,15 @@ RSpec.describe SearchQuery do
 end
 ```
 
-A `let(:query)`, `subject(:query)` or `def query` shadows the matcher. You'll see
+A `let(:query)`, `subject(:query)`, `def query` or an included helper named
+`query` shadows the matcher. You'll see
 `wrong number of arguments (given 1, expected 0)`, or, with no arguments, an
 error that starts "You must pass an argument rather than a block". Switch to
 `make_queries` in that group.
 
-Capybara also defines `query`. In feature and system specs, `query` is still
-the matcher.
+Capybara defines `query` too. Wherever `query` would otherwise be Capybara's,
+in feature and system specs or any group that includes `Capybara::DSL`, it's
+the matcher. Your own `query` still wins.
 
 
 ## Compared with

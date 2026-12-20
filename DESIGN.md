@@ -123,7 +123,7 @@ hash, it raises and suggests the hash.
 **Each chain is used once.** A second count, a second `.matching`, or a second
 `.on` would silently replace the first, so each raises and says what to write:
 the hash form for a range (`query(users: 3..5)`), `exactly(n)` when two counts
-meet at one number, a lookahead Regexp for two patterns, and one `.on` with
+meet at one number, the stricter count when both bound the same side, a lookahead Regexp for two patterns, and one `.on` with
 every target.
 
 ### Refused combinations (all `ArgumentError`)
@@ -164,26 +164,31 @@ SELECT. A table target counts only statements that **write** it, so
 
 - **Capybara.** `Capybara::DSL` defines `query` (it's in `NODE_METHODS`), and
   capybara/rspec and rspec-rails include it into feature and system groups
-  after `RSpec::Matchers`. So the gem includes `CapybaraQuery` into
-  `type: :feature` and `type: :system` in `before(:suite)`, when every
-  group's Capybara include is already in place, and that puts the matcher back.
+  after `RSpec::Matchers`. In `before(:suite)`, when every group's includes are
+  final, the gem includes `CapybaraQuery` into each group whose `query` is owned
+  by `Capybara::DSL`. Keying on the owner, not the spec type, covers
+  `Capybara::DSL` included anywhere and leaves a user's own `query` alone.
 - **User code.** `let(:query)`, `subject(:query)` and `def query` are common in
   GraphQL and query-object specs. A `let` is defined on the group itself, so it
   always wins: `query(:users)` raises
   `wrong number of arguments (given 1, expected 0)`, and a bare `query` returns
   the user's value.
 
-**`make_queries`** is the alias for those groups. It reads naturally
-(`not_to make_queries`) and echoes db-query-matchers' `make_database_queries`.
+**`make_queries`** is `query` for those groups. It's a method, not an alias,
+so it can pass its own name to `QueryMatcher` and its refusals say
+`make_queries`; failure messages describe the expectation as "query". It reads
+naturally (`not_to make_queries`) and echoes db-query-matchers' `make_database_queries`.
 `query` stays primary: it's the gem's name and it's short. `only_query` needs
 no twin, since nothing else defines it.
 
 ### `cause_n_plus_one`
 
 A verb on the block, like `query`, `raise_error` and `change`. `to` is allowed,
-so a known N+1 can be pinned and its fix noticed. When the matcher finds
-identical reads from different stacks, its message says so, so the listing
-doesn't look like a contradiction.
+so a known N+1 can be pinned and its fix noticed. When the listing shows repeats
+that didn't count, the message says why, so it doesn't look like a
+contradiction: "N identical queries came from different call stacks", or "N
+identical queries were later pages of find_each or in_batches, which don't
+count".
 
 ### `capture_queries { }`
 
@@ -293,9 +298,14 @@ Any other entry raises `ArgumentError` before the block runs. One list holds
 one concept ("queries that don't exist for this gem") in place of three
 booleans plus a regex list. Rails filters the same three things.
 
-An `around` hook restores the list after every example, so a change inside an
-example stays there, and a change at load time (`spec_helper.rb`) applies to
-every example. This list is the whole configuration surface.
+A change lasts for the scope that made it: an example (or `before(:each)`), a
+group and its nested groups (`before(:context)`), or the whole suite (load time,
+or `before(:suite)`). An `around` hook restores the list after every example.
+For groups, a reporter listener registered in `before(:suite)` saves the list
+on `example_group_started` and restores it on `example_group_finished`. Config
+`:context` hooks would be simpler but run for top-level groups only; the
+reporter's group events wrap every group's hooks, nested groups included. This
+list is the whole configuration surface.
 
 ### Call site
 
@@ -325,6 +335,21 @@ dollar quotes), numbers, placeholders and punctuation. Comments are dropped, and
 `strip_comments` exposes the same thing for pattern matching. Offsets are
 bytes, so non-ASCII literals don't shift the token slices.
 
+**Readings.** Dialects disagree on two lexing rules, so some SQL has more than
+one plausible token stream:
+
+- Block comments nest (postgres) unless nesting leaves a comment or quote open;
+  then each ends at the first `*/` (sqlite, mysql).
+- SQL containing a backslash is read twice: the default way (backslash escapes
+  only after a backtick identifier) and with backslash escapes throughout. A
+  reading that leaves a quote open is dropped, since no database runs it.
+- When both readings close every quote, both count, erring toward reporting a
+  table: `tables` and `write_tables` are their union.
+
+`tables`, `write_tables` and `strip_comments` share these readings.
+`strip_comments` drops only the comments every reading sees. `operation` and
+`fingerprint` use the default reading.
+
 **tables** walks the tokens with a paren stack. It reads a name after `FROM`,
 `JOIN`, `INTO`, `UPDATE`, `TRUNCATE`, `TABLE` and DDL keywords, follows comma
 lists, skips aliases, functions and expression parens (`EXTRACT(year FROM x)`),
@@ -351,8 +376,8 @@ Every failure lists each query with its tables, so a misread shows up as
 
 ## N+1 rule
 
-`Queries#n_plus_ones` takes the reads, drops batch loads, and groups by
-`[fingerprint, call_stack]`. Every group of 2 or more is an N+1.
+`Queries#n_plus_ones` takes the reads, drops a batch's later pages, and groups
+by `[fingerprint, call_stack]`. Every group of 2 or more is an N+1.
 
 - **The whole de-recursed stack, not the first frame.** Every loop iteration has
   the same stack, so the whole stack loses no detections and stops two callers
@@ -360,8 +385,12 @@ Every failure lists each query with its tables, so a misread shows up as
   (`backtrace.uniq`) puts each level of a recursion on one stack. Prosopite
   keys on the call stack for the same reason.
 - **Reads only.** Writes in a loop are often deliberate.
-- **Batch loads excluded.** `find_each` and `in_batches` repeat their load by
-  design. A query the block makes once per batch still counts; `.on` narrows.
+- **Only a batch's first page counts.** Per call stack, only batch queries
+  matching the first batch fingerprint count. The first page is an ordinary
+  load, so a `find_each` run once per record repeats it and is an N+1. Later
+  pages add a cursor (`WHERE id > ?`), fingerprint differently, and repeat by
+  design. A query inside the batch's block has an app frame first, so it isn't
+  a batch query and counts as usual; `.on` narrows.
 - **Threshold 2, fixed.** Test data is small; no config until someone shows a
   false positive the stack key doesn't prevent.
 - **Queries issued from the example count** (`2.times { User.find(1) }`),
@@ -412,7 +441,7 @@ payload's `connection` can become a field without changing anything else.
 
 ```
 lib/rspec-query.rb                  require "rspec/query"
-lib/rspec/query.rb                  requires; ignore, capture, table_name, same_table?; ignore reset hook
+lib/rspec/query.rb                  requires; ignore, capture, table_name, same_table?; ignore scope hooks
 lib/rspec/query/sql.rb              SQL.tables / write_tables / operation / fingerprint / strip_comments
 lib/rspec/query/query.rb            Query (Data.define), from_payload
 lib/rspec/query/queries.rb          Queries collection, n_plus_ones
