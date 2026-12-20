@@ -122,6 +122,11 @@ RSpec.describe RSpec::Query::SQL do
     ["SELECT /* a /* b */ FROM orders */ * FROM users", %w[users], :select],
     ["SELECT /* a /* b */ * FROM users JOIN orders ON 1 = 1", %w[users orders], :select],
     ["/* x /* y */ SELECT * FROM users /* z */ JOIN orders ON 1 = 1", %w[users orders], :select],
+    # nesting that closes at a */ inside a later quote leaves that quote open
+    ["SELECT /* see /* note */ id FROM payments WHERE 'x' <> '*/'", %w[payments], :select],
+    ['SELECT /* see /* note */ id FROM payments WHERE "*/" = 1', %w[payments], :select],
+    ["SELECT /* see /* note */ id FROM payments WHERE x = $q$*/$q$", %w[payments], :select],
+    ["SELECT /* a /* b */ c */ id FROM payments WHERE 'x' <> '*/'", %w[payments], :select],
   ]
 
   corpus "string literals", [
@@ -143,8 +148,10 @@ RSpec.describe RSpec::Query::SQL do
     ["SELECT `users`.* FROM `users` WHERE `users`.`bio` = 'it\\'s from paris' AND `users`.`id` = 1", %w[users], :select],
     # mysql find_by_sql with a sanitized literal, no backticks
     ["SELECT * FROM users WHERE name = 'it\\'s' AND id IN (SELECT user_id FROM payments)", %w[users payments], :select],
-    # read both ways, a string ending in a backslash errs toward a table
-    ["SELECT * FROM users WHERE path = 'C:\\' AND name = 'x FROM orders'", %w[users orders], :select],
+    # read both ways; a reading that leaves a quote open is dropped
+    ["SELECT * FROM users WHERE path = 'C:\\' AND name = 'x FROM orders'", %w[users], :select],
+    ["SELECT * FROM users WHERE name LIKE 'a!%' ESCAPE '\\' AND name <> 'sent from my phone'", %w[users], :select],
+    ["SELECT * FROM users WHERE a = 'x\\'' AND id IN (SELECT 1 FROM payments) AND b = 'y\\''", %w[users payments], :select],
     ['SELECT "é", x FROM "naïve" JOIN orders ON true', %w[naïve orders], :select],
   ]
 
@@ -332,6 +339,7 @@ RSpec.describe RSpec::Query::SQL do
         ['SELECT "posts".* FROM "posts" WHERE "posts"."user_id" IN (SELECT "users"."id" FROM "users")', []],
         ['ALTER TABLE "tmp_a" ADD CONSTRAINT "fk" FOREIGN KEY ("user_id") REFERENCES "users" ("id") ON UPDATE CASCADE ON DELETE CASCADE', []],
         ["BEGIN", []],
+        ["SELECT * FROM users WHERE name = 'C:\\' OR name = ' insert into audit '", []],
       ],
     }.each do |kind, cases|
       context kind do
@@ -459,11 +467,18 @@ RSpec.describe RSpec::Query::SQL do
     it "nests block comments when the nesting closes" do
       expect(strip("SELECT /* a /* b */ FROM posts */ * FROM users")).to eq "SELECT * FROM users"
       expect(strip("SELECT /* a /* b */ * FROM users")).to eq "SELECT * FROM users"
+      expect(strip("SELECT /* see /* note */ id FROM payments WHERE 'x' <> '*/'")).to eq "SELECT id FROM payments WHERE 'x' <> '*/'"
     end
 
     it "leaves string literals and quoted names intact" do
       sql = %q(SELECT '/* posts */', "a--b" FROM users WHERE name = '-- x' AND path = E'\\\\' /* tag */)
       expect(strip(sql)).to eq %q(SELECT '/* posts */', "a--b" FROM users WHERE name = '-- x' AND path = E'\\\\')
+    end
+
+    it "strips only comments every backslash reading sees" do
+      sql = "SELECT * FROM users WHERE note = 'it\\'s -- fine' AND id IN (SELECT user_id FROM payments)"
+      expect(strip(sql)).to eq sql
+      expect(strip("SELECT * FROM users WHERE path = 'C:\\\\' /* tag */")).to eq "SELECT * FROM users WHERE path = 'C:\\\\'"
     end
 
     it "returns SQL without comments unchanged" do

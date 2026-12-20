@@ -6,6 +6,7 @@ module RSpec
     # Total: never raises; unknown input yields [] / :other.
     module SQL
       Token = Struct.new(:type, :value, :raw, :space)
+      Reading = Struct.new(:tokens, :comments, :open_quote, :open_comment)
 
       OPERATIONS = {
         "SELECT" => :select,
@@ -70,22 +71,42 @@ module RSpec
         walk(sql).last
       end
 
-      # Whether backslashes escape quotes depends on the database: mysql yes,
-      # postgres and sqlite no. SQL with a backslash is read the default way
-      # (escapes after a backtick identifier) and with escapes throughout,
-      # and a table either reading finds is reported.
+      # A table any reading finds is reported.
       def walk(sql)
-        sql = normalize(sql)
-        return TableWalker.new(tokenize(sql)).call unless sql.include?("\\")
-
-        readings = [nil, true].map { |backslashes| TableWalker.new(tokenize(sql, backslashes:)).call }
-        readings.transpose.map { |lists| lists.flatten.uniq }
+        walks = readings(sql).map { |reading| TableWalker.new(reading.tokens).call }
+        walks.transpose.map { |lists| lists.flatten.uniq }
       end
       private_class_method :walk
 
+      # Whether backslashes escape quotes depends on the database: mysql yes,
+      # postgres and sqlite no. SQL with a backslash is read the default way
+      # (escapes after a backtick identifier) and with escapes throughout. A
+      # reading that leaves a quote open is dropped: no database runs that.
+      # tables, write_tables and strip_comments all read the SQL this way.
+      def readings(sql)
+        sql = normalize(sql)
+        return [lex(sql)] unless sql.include?("\\")
+
+        all = [nil, true].map { |backslashes| lex(sql, backslashes:) }
+        closed = all.reject(&:open_quote)
+        closed.empty? ? all : closed
+      end
+      private_class_method :readings
+
+      # Postgres nests block comments, sqlite and mysql don't: they nest
+      # unless nesting leaves a comment or quote open.
+      def lex(sql, backslashes: nil)
+        sql = normalize(sql)
+        nested = tokenize(sql, backslashes:, nesting: true)
+        return nested unless nested.open_comment || nested.open_quote
+
+        tokenize(sql, backslashes:, nesting: false)
+      end
+      private_class_method :lex
+
       # :select, :insert, :update, :delete, or :other
       def operation(sql)
-        tokens = tokenize(sql).drop_while { |t| punct?(t, "(") }
+        tokens = lex(sql).tokens.drop_while { |t| punct?(t, "(") }
         return :other if tokens.empty?
         return OPERATIONS.fetch(tokens.first.value.upcase, :other) unless word?(tokens.first, "WITH")
 
@@ -102,7 +123,7 @@ module RSpec
       # Normalized SQL: literals and placeholders become ?, all-? lists (?),
       # repeated VALUES rows one row, comments dropped, whitespace squished.
       def fingerprint(sql)
-        tokens = tokenize(sql)
+        tokens = lex(sql).tokens
         out = [] # [text, space before]
         open = [] # per open paren: [its index in out, only ? and , so far, has a ?]
         sign_space = nil # the space before a dropped minus sign
@@ -172,10 +193,10 @@ module RSpec
       private_class_method :squash_values
 
       # The SQL with comments removed and string literals left as they are.
+      # A comment is removed only when every reading sees it.
       def strip_comments(sql)
         sql = normalize(sql)
-        comments = []
-        tokenize(sql, comments:)
+        comments = readings(sql).map(&:comments).reduce(:&)
         return sql if comments.empty?
 
         out = +""
@@ -203,15 +224,13 @@ module RSpec
       # backslashes: whether \' escapes a quote. By default, once a backtick
       # identifier appears: AR's mysql adapters quote names with backticks
       # and escape strings with backslashes; postgres and sqlite do neither.
-      # comments: when given, collects the [start, end] byte range of each comment
-      def tokenize(sql, backslashes: nil, comments: nil)
-        sql = normalize(sql)
-        # Postgres nests block comments, sqlite and mysql don't. An inner /*
-        # nests only while nesting closes; once it hasn't, the first */ ends
-        # every comment.
-        nesting = true
+      # nesting: whether /* inside a block comment opens a nested one.
+      # Returns a Reading: the tokens, the [start, end] byte range of each
+      # comment, and whether the SQL ended inside a quote or block comment.
+      def tokenize(sql, backslashes:, nesting:)
         s = StringScanner.new(sql)
-        tokens = []
+        reading = Reading.new([], [], false, false)
+        tokens = reading.tokens
         space = false
 
         until s.eos?
@@ -219,33 +238,45 @@ module RSpec
 
           start = s.pos
           if s.skip(%r{--[^\n]*})
-            comments&.push([start, s.pos])
+            reading.comments << [start, s.pos]
             next space = true
           end
 
           if s.skip(%r{/\*})
             depth = 1
-            depth += s.matched == "/*" ? 1 : -1 while nesting && depth.positive? && s.skip_until(%r{/\*|\*/})
-            unless nesting && depth.zero?
-              nesting = false
-              s.pos = start + 2
-              s.skip_until(%r{\*/}) || s.terminate
+            if nesting
+              depth += s.matched == "/*" ? 1 : -1 while depth.positive? && s.skip_until(%r{/\*|\*/})
+            elsif s.skip_until(%r{\*/})
+              depth = 0
             end
-            comments&.push([start, s.pos])
+            unless depth.zero?
+              reading.open_comment = true
+              s.terminate
+            end
+            reading.comments << [start, s.pos]
             next space = true
           end
 
           type, value =
             if (prefix = s.scan(/[EeNnXxBb]?'/))
               escapes = backslashes || prefix.start_with?("E", "e")
-              s.skip(escapes ? /(?>[^'\\]+|''|\\.)*(?:'|\z)/m : /(?>[^']+|'')*(?:'|\z)/m)
+              s.skip(escapes ? /(?>[^'\\]+|''|\\.)*/m : /(?>[^']+|'')*/m)
+              unless s.skip(/'/)
+                reading.open_quote = true
+                s.terminate
+              end
               [:string]
             elsif (tag = s.scan(/\$(?:[[:alpha:]_][[:word:]]*)?\$/)) # postgres $tag$...$tag$
-              s.skip_until(/#{Regexp.escape(tag)}/) || s.terminate
+              unless s.skip_until(/#{Regexp.escape(tag)}/)
+                reading.open_quote = true
+                s.terminate
+              end
               [:string]
-            elsif s.scan(/"((?:[^"]|"")*)"?/)
+            elsif s.scan(/"((?:[^"]|"")*)("?)/)
+              reading.open_quote = true if s[2].empty?
               [:ident, s[1].gsub('""', '"')]
-            elsif s.scan(/`((?:[^`]|``)*)`?/)
+            elsif s.scan(/`((?:[^`]|``)*)(`?)/)
+              reading.open_quote = true if s[2].empty?
               backslashes = true if backslashes.nil?
               [:ident, s[1].gsub("``", "`")]
             elsif !subscript?(tokens.last) && s.scan(/\[([[:alpha:]_][^\]]*)\]/)
@@ -268,7 +299,7 @@ module RSpec
           space = false
         end
 
-        tokens
+        reading
       end
       private_class_method :tokenize
 
@@ -564,7 +595,7 @@ module RSpec
         end
 
       end
-      private_constant :Lexicon, :TableWalker, :Token
+      private_constant :Lexicon, :Reading, :TableWalker, :Token
     end
   end
 end
