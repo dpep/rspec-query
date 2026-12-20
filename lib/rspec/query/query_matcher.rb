@@ -2,8 +2,8 @@ module RSpec
   module Query
     # query / make_queries / only_query / write_to_database. See RSpec::Matchers#query.
     #
-    # Every target normalizes to a table name with an expected count: an Integer,
-    # a Range, or nil for a bare target ("at least once").
+    # Every target normalizes to a key, a table name or a Regexp over the SQL,
+    # with an expected count: an Integer, a Range, or nil ("at least once").
     class QueryMatcher
       include RSpec::Matchers::Composable
 
@@ -18,6 +18,15 @@ module RSpec
         Queries.new(queries.select { |query| pattern.is_a?(Regexp) ? pattern.match?(query.sql) : query.sql.include?(pattern) })
       end
 
+      # A target's key: a Regexp stays a pattern; anything else is a table name.
+      def self.key(target)
+        target.is_a?(Regexp) ? target : RSpec::Query.table_name(target)
+      end
+
+      def self.hit?(query, key)
+        key.is_a?(Regexp) ? key.match?(query.sql) : query.tables.include?(key)
+      end
+
       def initialize(targets, only: false, writes: false)
         targets = targets.dup
         counts = targets.last.is_a?(Hash) ? targets.pop : {}
@@ -27,10 +36,10 @@ module RSpec
         @expected = {}
         @total = nil
 
-        targets.each { |target| expect_table(target, nil) }
-        counts.each { |target, count| expect_table(target, validate_count(target, count)) }
+        targets.each { |target| expect_target(target, nil) }
+        counts.each { |target, count| expect_target(target, validate_count(target, count)) }
 
-        raise ArgumentError, "only_query needs at least one table; use `not_to query` to forbid every query" if only && @expected.empty?
+        raise ArgumentError, "only_query needs at least one table or pattern; use `not_to query` to forbid every query" if only && @expected.empty?
       end
 
       # --- chained counts --------------------------------------------------
@@ -46,13 +55,12 @@ module RSpec
 
       # Narrows to queries whose SQL matches: a Regexp, or a String substring.
       def matching(pattern)
-        if @only
-          raise ArgumentError, "only_query can't be narrowed with matching, since it's unclear whether unmatched " \
-                               "queries may touch other tables; use `query(...).matching(...)`, or `capture_queries`"
-        end
-
         @pattern = self.class.pattern(pattern)
-        self
+        return self unless @only
+
+        regexp = @pattern.is_a?(Regexp) ? @pattern : Regexp.new(Regexp.escape(@pattern))
+        raise ArgumentError, "only_query can't be narrowed with matching; to also allow queries matching a pattern, " \
+                             "list it as a target: `only_query(..., #{regexp.inspect})`"
       end
 
       # --- matcher protocol ------------------------------------------------
@@ -65,10 +73,10 @@ module RSpec
           return satisfied?(@total, @scope.size)
         end
 
-        @actual = @expected.keys.to_h { |table| [table, @scope.touching(table).size] }
-        @failing = @expected.reject { |table, count| satisfied?(count, @actual[table]) }.keys
-        @unlisted = @only ? @scope.tables - @expected.keys : []
-        @marked = @scope.select { |query| query.tables.intersect?(@failing + @unlisted) }
+        @actual = @expected.keys.to_h { |key| [key, hits(key).size] }
+        @failing = @expected.reject { |key, count| satisfied?(count, @actual[key]) }.keys
+        @unlisted = @only ? @scope.reject { |query| listed?(query) } : []
+        @marked = @scope.select { |query| @unlisted.include?(query) || @failing.any? { |key| self.class.hit?(query, key) } }
         @failing.empty? && @unlisted.empty?
       end
 
@@ -76,7 +84,7 @@ module RSpec
         refuse_negation!
         capture(block)
 
-        @marked = @expected.empty? ? @scope.to_a : @scope.select { |query| query.tables.intersect?(@expected.keys) }
+        @marked = @expected.empty? ? @scope.to_a : @scope.select { |query| @expected.keys.any? { |key| self.class.hit?(query, key) } }
         @marked.empty?
       end
 
@@ -117,11 +125,31 @@ module RSpec
         @scope = self.class.narrow(@scope, @pattern) if @pattern
       end
 
-      def expect_table(target, count)
-        table = RSpec::Query.table_name(target)
-        raise ArgumentError, "#{table.inspect} is listed more than once" if @expected.key?(table)
+      def expect_target(target, count)
+        key = self.class.key(target)
+        raise ArgumentError, "#{key.inspect} is listed more than once" if @expected.key?(key)
 
-        @expected[table] = count
+        @expected[key] = count
+      end
+
+      def hits(key)
+        @scope.select { |query| self.class.hit?(query, key) }
+      end
+
+      # only_query: a query is listed if it matches a listed pattern, or touches only listed tables.
+      def listed?(query)
+        patterns, tables = @expected.keys.partition { |key| key.is_a?(Regexp) }
+        patterns.any? { |pattern| pattern.match?(query.sql) } || (query.tables - tables).empty?
+      end
+
+      # A hash entry as written in a call: `users: 2`, `/x/ => 2`.
+      def pair(key, count)
+        key.is_a?(Regexp) ? "#{key.inspect} => #{count}" : "#{literal(key).delete_prefix(":")}: #{count}"
+      end
+
+      # A key as written in a call: `:users`, `/x/`.
+      def literal(key)
+        key.is_a?(Regexp) ? key.inspect : key.to_sym.inspect
       end
 
       def validate_count(target, count)
@@ -142,9 +170,9 @@ module RSpec
         end
 
         if @hash_given || @expected.size > 1
-          hash = @expected.keys.map { |table| "#{table}: #{count}" }.join(", ")
-          raise ArgumentError, "a count chain applies to one table; " \
-                               "put per-table counts in a hash instead, e.g. `#{matcher_name}(#{hash})`"
+          hash = @expected.keys.map { |key| pair(key, count) }.join(", ")
+          raise ArgumentError, "a count chain applies to one target; " \
+                               "put per-target counts in a hash instead, e.g. `#{matcher_name}(#{hash})`"
         end
 
         @count_chain = chain
@@ -164,9 +192,9 @@ module RSpec
         end
 
         if @hash_given
-          tables = @expected.keys.map { |table| ":#{table}" }.join(", ")
-          raise ArgumentError, "per-table counts can't be used with not_to; use " \
-                               "`not_to #{matcher_name}(#{tables})` to forbid those tables, or `to` with the counts you expect"
+          targets = @expected.keys.map { |key| literal(key) }.join(", ")
+          raise ArgumentError, "counts can't be used with not_to; use " \
+                               "`not_to #{matcher_name}(#{targets})` to forbid those, or `to` with the counts you expect"
         end
 
         return unless @count_chain
@@ -188,11 +216,12 @@ module RSpec
       end
 
       def summary
-        lines = @expected.map do |table, count|
-          status = @failing.include?(table) ? "expected #{count_phrase(count || (1..))}" : "ok"
-          "  #{table}: #{@actual[table]} (#{status})"
+        lines = @expected.map do |key, count|
+          status = @failing.include?(key) ? "expected #{count_phrase(count || (1..))}" : "ok"
+          "  #{label(key)}: #{@actual[key]} (#{status})"
         end
-        lines += @unlisted.map { |table| "  #{table}: #{@scope.touching(table).size} (not listed)" }
+        unlisted = @unlisted.flat_map(&:tables).tally.except(*@expected.keys)
+        lines += unlisted.map { |table, count| "  #{table}: #{count} (not listed)" }
         lines.join("\n")
       end
 
@@ -203,8 +232,17 @@ module RSpec
       def observed
         return "it made #{Formatter.pluralize(@scope.size, "#{"matching " if @pattern}#{@writes ? "write" : "query"}")}" if @expected.empty?
 
-        table = @expected.keys.first
-        "it #{@writes ? "wrote to" : "queried"} #{table.inspect} #{Formatter.pluralize(@actual[table], "time")}"
+        key = @expected.keys.first
+        if key.is_a?(Regexp)
+          "#{Formatter.pluralize(@actual[key], @writes ? "write" : "query")} matched #{key.inspect}"
+        else
+          "it #{@writes ? "wrote to" : "queried"} #{key.inspect} #{Formatter.pluralize(@actual[key], "time")}"
+        end
+      end
+
+      # Summary label: tables bare, patterns as written.
+      def label(key)
+        key.is_a?(Regexp) ? key.inspect : key
       end
 
       def narrowed? = @writes || @pattern
@@ -225,13 +263,13 @@ module RSpec
         @only ? "only query" : "query"
       end
 
-      # What the block should query: "the database", or the tables with their counts.
+      # What the block should query: "the database", or the targets with their counts.
       def object(joiner)
         return ["the database", (count_phrase(@total) if @total)].compact.join(" ") if @expected.empty?
 
         counted = @expected.values.any?
-        words = @expected.map do |table, count|
-          counted ? "#{table.inspect} #{count_phrase(count || (1..))}" : table.inspect
+        words = @expected.map do |key, count|
+          counted ? "#{key.inspect} #{count_phrase(count || (1..))}" : key.inspect
         end
         Formatter.sentence(words, joiner)
       end

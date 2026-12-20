@@ -241,6 +241,63 @@ RSpec.describe RSpec::Query::QueryMatcher do
     end
   end
 
+  describe "Regexp targets" do
+    let(:locked) { 'SELECT "orders".* FROM "orders" WHERE "orders"."id" = ? FOR UPDATE' }
+    let(:lock) { "SELECT pg_advisory_lock(?)" }
+
+    it "picks out queries by SQL, wherever a target goes" do
+      stub_capture(users, locked, insert_order)
+      expect {}.to query(/FOR UPDATE/).once
+      expect {}.to query(:users, /FOR UPDATE/)
+      expect {}.to query(users: 1, /FOR UPDATE/ => 1)
+      expect {}.to write_to_database(/INSERT/)
+      expect {}.not_to query(/pg_sleep/)
+    end
+
+    it "fails not_to when any one of several targets is hit" do
+      stub_capture(users)
+      expect {
+        expect {}.not_to query(:payments, /LIMIT/)
+      }.to fail_with(<<~MSG.chomp)
+        expected block not to query "payments" or /LIMIT/, but 1 of 1 query did
+          * #{users}  (users)
+      MSG
+    end
+
+    it "counts a single pattern in a sentence" do
+      stub_capture(locked, locked)
+      expect {
+        expect {}.to query(/FOR UPDATE/).once
+      }.to fail_including("expected block to query /FOR UPDATE/ exactly 1 time, but 2 queries matched /FOR UPDATE/")
+    end
+
+    it "lets only_query allow queries by pattern" do
+      stub_capture(users, lock)
+      expect {}.to only_query(:users, /pg_advisory/)
+    end
+
+    it "fails only_query on a query that's neither a listed table nor a listed pattern" do
+      stub_capture(users, lock, payments)
+      expect {
+        expect {}.to only_query(:users, /pg_advisory/)
+      }.to fail_with(<<~MSG.chomp)
+        expected block to only query "users" and /pg_advisory/
+          users: 1 (ok)
+          /pg_advisory/: 1 (ok)
+          payments: 1 (not listed)
+          - #{users}  (users)
+          - #{lock}  (no tables)
+          * #{payments}  (payments)
+      MSG
+    end
+
+    it "refuses duplicates and a count chain across targets" do
+      expect { query(/x/, /x/) }.to raise_error(ArgumentError, "/x/ is listed more than once")
+      expect { query(:users, /x/).once }.to raise_error(ArgumentError, /e.g. `query\(users: 1, \/x\/ => 1\)`/)
+      expect { expect {}.not_to query(/x/ => 1) }.to raise_error(ArgumentError, %r{`not_to query\(/x/\)`})
+    end
+  end
+
   describe ".matching" do
     let(:locked) { 'SELECT "orders".* FROM "orders" WHERE "orders"."id" = ? FOR UPDATE' }
 
@@ -270,7 +327,7 @@ RSpec.describe RSpec::Query::QueryMatcher do
     end
 
     it "is refused under only_query, whose meaning it would blur" do
-      expect { only_query(:orders).matching(/FOR UPDATE/) }.to raise_error(ArgumentError, /use `query\(...\).matching\(...\)`/)
+      expect { only_query(:orders).matching(/FOR UPDATE/) }.to raise_error(ArgumentError, "only_query can't be narrowed with matching; to also allow queries matching a pattern, list it as a target: `only_query(..., /FOR UPDATE/)`")
     end
 
     it "rejects other patterns" do
@@ -311,7 +368,7 @@ RSpec.describe RSpec::Query::QueryMatcher do
       stub_capture
       expect {
         expect {}.not_to query(users: 1, Order => 2)
-      }.to raise_error(ArgumentError, /use `not_to query\(:users, :orders\)` to forbid those tables/)
+      }.to raise_error(ArgumentError, /use `not_to query\(:users, :orders\)` to forbid those, or `to` with the counts you expect/)
     end
 
     it "refuses not_to only_query" do
@@ -327,7 +384,7 @@ RSpec.describe RSpec::Query::QueryMatcher do
 
     it "refuses a count chain across several tables, suggesting the hash" do
       expect { query(:users, Order).twice }.to raise_error(
-        ArgumentError, "a count chain applies to one table; put per-table counts in a hash instead, e.g. `query(users: 2, orders: 2)`",
+        ArgumentError, "a count chain applies to one target; put per-target counts in a hash instead, e.g. `query(users: 2, orders: 2)`",
       )
       expect { write_to_database(orders: 1).once }.to raise_error(ArgumentError, /`write_to_database\(orders: 1\)`/)
     end

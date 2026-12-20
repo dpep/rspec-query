@@ -5,15 +5,15 @@ module RSpec
       include RSpec::Matchers::Composable
 
       def initialize
-        @tables = []
+        @targets = []
         @pattern = nil
       end
 
-      # Only groups whose queries touch any of these tables or models.
+      # Only groups whose queries touch any of these tables or models, or match any of these patterns.
       def on(*targets)
-        raise ArgumentError, "on needs at least one table or model" if targets.empty?
+        raise ArgumentError, "on needs at least one table, model or pattern" if targets.empty?
 
-        @tables = targets.map { |target| RSpec::Query.table_name(target) }
+        @targets = targets.map { |target| QueryMatcher.key(target) }
         self
       end
 
@@ -39,7 +39,7 @@ module RSpec
 
       def description
         desc = "cause N+1 queries"
-        desc += " on #{Formatter.sentence(@tables.map(&:inspect), "or")}" if @tables.any?
+        desc += " on #{Formatter.sentence(@targets.map(&:inspect), "or")}" if @targets.any?
         desc += " matching #{@pattern.inspect}" if @pattern
         desc
       end
@@ -59,7 +59,7 @@ module RSpec
       private
 
       def wanted?(group)
-        return false if @tables.any? && !group.tables.intersect?(@tables)
+        return false if @targets.any? && group.none? { |query| @targets.any? { |key| QueryMatcher.hit?(query, key) } }
         return false if @pattern && QueryMatcher.narrow(group, @pattern).empty?
 
         true

@@ -71,6 +71,13 @@ RSpec.describe RSpec::Query::NPlusOneMatcher do
       MSG
     end
 
+    it "takes patterns alongside tables" do
+      expect {}.to cause_n_plus_one.on(:users, /"comments"/)
+      expect {
+        expect {}.not_to cause_n_plus_one.on(/"post_id"/)
+      }.to fail_including('expected block not to cause N+1 queries on /"post_id"/, but found 1:')
+    end
+
     it "keeps only the groups whose SQL matches" do
       expect {}.not_to cause_n_plus_one.matching(/FOR UPDATE/)
       expect {}.to cause_n_plus_one.on(:posts).matching('"user_id"')
@@ -83,7 +90,7 @@ RSpec.describe RSpec::Query::NPlusOneMatcher do
     end
 
     it "rejects an empty or invalid narrowing" do
-      expect { cause_n_plus_one.on }.to raise_error(ArgumentError, /at least one table/)
+      expect { cause_n_plus_one.on }.to raise_error(ArgumentError, /at least one table, model or pattern/)
       expect { cause_n_plus_one.on(1) }.to raise_error(ArgumentError, /got 1/)
       expect { cause_n_plus_one.matching(1) }.to raise_error(ArgumentError, /Regexp or a String/)
     end
