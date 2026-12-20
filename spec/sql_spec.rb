@@ -1,0 +1,280 @@
+# Corpus of [sql, tables, operation]. Unless marked hand-written, each SQL
+# string is real ActiveRecord 8.1 output on sqlite ("x", ?), postgres ("x", $1)
+# or mysql2 (`x`, inlined literals).
+RSpec.describe RSpec::Query::SQL do
+  def self.corpus(kind, cases)
+    context kind do
+      cases.each do |sql, tables, operation|
+        it sql do
+          expect(described_class.tables(sql)).to eq tables
+          expect(described_class.operation(sql)).to eq operation
+        end
+      end
+    end
+  end
+
+  corpus "where, find, exists?, count, pluck", [
+    ['SELECT "users".* FROM "users" WHERE "users"."name" = ?', %w[users], :select],
+    ['SELECT "users".* FROM "users" WHERE "users"."id" = $1 LIMIT $2', %w[users], :select],
+    ["SELECT `users`.* FROM `users` WHERE `users`.`name` = 'a'", %w[users], :select],
+    ['SELECT 1 AS one FROM "users" WHERE "users"."name" = ? LIMIT ?', %w[users], :select],
+    ['SELECT COUNT(*) FROM "users"', %w[users], :select],
+    ['SELECT COUNT(*) FROM (SELECT 1 AS one FROM "users" LIMIT ?) AS subquery_for_count', %w[users], :select],
+    ["SELECT COUNT(*) FROM (SELECT 1 AS one FROM `users` LIMIT 5) subquery_for_count", %w[users], :select],
+    ['SELECT COUNT(*) AS "count_all", "posts"."user_id" AS "posts_user_id" FROM "posts" GROUP BY "posts"."user_id"', %w[posts], :select],
+    ['SELECT SUM("orders"."total") AS "sum_total", "orders"."user_id" AS "orders_user_id" FROM "orders" GROUP BY "orders"."user_id" HAVING (SUM(total) > $1)', %w[orders], :select],
+    ['SELECT DISTINCT "orders"."user_id" FROM "orders"', %w[orders], :select],
+    ['SELECT "users".* FROM "users" WHERE ("users"."name" = ? OR "users"."name" = ?)', %w[users], :select],
+    ['SELECT "users".* FROM "users" WHERE "users"."name" = $1 FOR UPDATE', %w[users], :select],
+    ['SELECT "users".* FROM "users" ORDER BY "users"."id" ASC LIMIT $1 OFFSET $2', %w[users], :select],
+  ]
+
+  corpus "joins, includes, eager_load", [
+    ['SELECT "posts".* FROM "posts" INNER JOIN "users" ON "users"."id" = "posts"."user_id" WHERE "users"."name" = ?', %w[posts users], :select],
+    ['SELECT "users".* FROM "users" INNER JOIN "posts" ON "posts"."user_id" = "users"."id" INNER JOIN "comments" ON "comments"."post_id" = "posts"."id"', %w[users posts comments], :select],
+    ['SELECT "users".* FROM "users" LEFT OUTER JOIN "orders" ON "orders"."user_id" = "users"."id" WHERE "orders"."id" IS NULL', %w[users orders], :select],
+    ['SELECT "payments".* FROM "payments" INNER JOIN "orders" ON "payments"."order_id" = "orders"."id" WHERE "orders"."user_id" = $1', %w[payments orders], :select],
+    ['SELECT "posts".* FROM "posts" WHERE "posts"."user_id" IN ($1, $2)', %w[posts], :select],
+    ['SELECT "users"."id" AS t0_r0, "users"."name" AS t0_r1, "posts"."id" AS t1_r0, "posts"."user_id" AS t1_r1, "posts"."title" AS t1_r2 FROM "users" LEFT OUTER JOIN "posts" ON "posts"."user_id" = "users"."id" WHERE "posts"."title" = ?', %w[users posts], :select],
+    ['SELECT COUNT(DISTINCT "users"."id") FROM "users" INNER JOIN "posts" ON "posts"."user_id" = "users"."id"', %w[users posts], :select],
+    ['SELECT "users"."name", "orders"."total" FROM "users" INNER JOIN "orders" ON "orders"."user_id" = "users"."id"', %w[users orders], :select],
+    ["SELECT 1 AS one FROM `users` INNER JOIN `orders` ON `orders`.`user_id` = `users`.`id` WHERE `orders`.`total` = 1 LIMIT 1", %w[users orders], :select],
+    # hand-written
+    ["select u.* from users u join orders o on o.user_id = u.id", %w[users orders], :select],
+    ['SELECT * FROM "posts" INNER JOIN "comments" USING ("post_id")', %w[posts comments], :select],
+    ["SELECT * FROM (users JOIN orders ON orders.user_id = users.id)", %w[users orders], :select],
+    ["SELECT * FROM users NATURAL JOIN orders CROSS JOIN payments", %w[users orders payments], :select],
+  ]
+
+  corpus "subqueries", [
+    ['SELECT "posts".* FROM "posts" WHERE "posts"."user_id" IN (SELECT "users"."id" FROM "users" WHERE "users"."name" = ?)', %w[posts users], :select],
+    ['SELECT "users".* FROM "users" WHERE "users"."id" NOT IN (SELECT "orders"."user_id" FROM "orders")', %w[users orders], :select],
+    ['SELECT "users".* FROM "users" WHERE EXISTS (SELECT "orders".* FROM "orders" WHERE (orders.user_id = users.id))', %w[users orders], :select],
+    ['SELECT "users".* FROM (SELECT "users".* FROM "users" WHERE "users"."name" = $1) users', %w[users], :select],
+    ['SELECT "users".* FROM (SELECT "users".* FROM "users" WHERE "users"."name" = ?) AS users', %w[users], :select],
+    # hand-written
+    ["SELECT COALESCE((SELECT MAX(id) FROM orders), 0) FROM users", %w[orders users], :select],
+    ["SELECT * FROM (SELECT * FROM users) u, orders o WHERE o.user_id = u.id", %w[users orders], :select],
+    ["SELECT * FROM users, LATERAL (SELECT * FROM orders WHERE orders.user_id = users.id LIMIT 1) o", %w[users orders], :select],
+    ["(SELECT id FROM users) UNION (SELECT id FROM admins)", %w[users admins], :select],
+    ["SELECT id FROM users UNION ALL SELECT user_id FROM orders", %w[users orders], :select],
+  ]
+
+  corpus "comma joins and aliases (hand-written, as in from/find_by_sql)", [
+    ["SELECT x.* FROM users x, orders o WHERE (o.user_id = x.id)", %w[users orders], :select],
+    ["SELECT u.* FROM users AS u, posts AS p, comments c WHERE p.user_id = u.id", %w[users posts comments], :select],
+    ['SELECT * FROM "users" "u", "orders" "o"', %w[users orders], :select],
+  ]
+
+  corpus "CTEs", [
+    ['WITH "recent" AS (SELECT "posts".* FROM "posts" WHERE "posts"."title" = ?) SELECT "posts".* FROM "posts" JOIN recent ON recent.id = posts.id', %w[posts], :select],
+    ['WITH "recent" AS (SELECT "posts".* FROM "posts" WHERE "posts"."title" = $1) SELECT "posts".* FROM recent AS posts', %w[posts], :select],
+    ['WITH "a" AS (SELECT "users".* FROM "users" WHERE "users"."name" = ?), "b" AS (SELECT "posts".* FROM "posts" WHERE "posts"."title" = ?) SELECT "users".* FROM "users" JOIN a ON a.id = users.id JOIN b ON b.user_id = users.id', %w[users posts], :select],
+    ['WITH RECURSIVE "tree" AS ( SELECT "posts".* FROM "posts" WHERE "posts"."id" = 1 UNION ALL SELECT "posts".* FROM "posts" JOIN tree ON tree.id = posts.user_id ) SELECT "posts".* FROM tree AS posts', %w[posts], :select],
+    ["WITH RECURSIVE `tree` AS ( SELECT `posts`.* FROM `posts` WHERE `posts`.`id` = 1 UNION ALL SELECT `posts`.* FROM `posts` JOIN tree ON tree.id = posts.user_id ) SELECT `posts`.* FROM tree AS posts", %w[posts], :select],
+    # hand-written
+    ['WITH "posts" AS (SELECT * FROM "posts" WHERE "title" = ?) SELECT * FROM posts', %w[posts], :select],
+    ["WITH t(n) AS (VALUES (1), (2)) SELECT * FROM t", [], :select],
+    ["WITH x AS MATERIALIZED (SELECT * FROM orders) SELECT * FROM x JOIN users ON users.id = x.user_id", %w[orders users], :select],
+    ["WITH d AS (DELETE FROM orders RETURNING *) INSERT INTO archived_orders SELECT * FROM d", %w[orders archived_orders], :insert],
+    ["WITH s AS (SELECT id FROM users) UPDATE orders SET total = 0 WHERE user_id IN (SELECT id FROM s)", %w[users orders], :update],
+    ["WITH s AS (SELECT id FROM users) DELETE FROM orders WHERE user_id IN (SELECT id FROM s)", %w[users orders], :delete],
+  ]
+
+  corpus "schema-qualified and quoted names", [
+    ['SELECT "public"."users".* FROM "public"."users" WHERE "public"."users"."name" = \'a\'', %w[public.users], :select],
+    ["SELECT `public`.`users`.* FROM `public`.`users` WHERE `public`.`users`.`name` = 'a'", %w[public.users], :select],
+    # hand-written
+    ["SELECT * FROM analytics.events e JOIN public.users u ON u.id = e.user_id", %w[analytics.events public.users], :select],
+    ['SELECT * FROM "order items" JOIN "select" ON true', ["order items", "select"], :select],
+    ['SELECT * FROM "we""ird"', ['we"ird'], :select],
+    ["SELECT * FROM [users] JOIN [dbo].[orders] ON 1 = 1", %w[users dbo.orders], :select],
+  ]
+
+  corpus "comments and query-log tags", [
+    ['SELECT "users".* FROM "users" WHERE "users"."name" = ? /*custom:FROM orders*/', %w[users], :select],
+    ['SELECT "users".* FROM "users" /* from posts */', %w[users], :select],
+    ['SELECT /*+ MAX_EXECUTION_TIME(50) */ "users".* FROM "users"', %w[users], :select],
+    # hand-written
+    ["/*application:App,controller:orders*/ SELECT * FROM users", %w[users], :select],
+    ["SELECT * FROM users -- JOIN orders\nWHERE id = 1", %w[users], :select],
+    ["SELECT * FROM users /* unterminated FROM orders", %w[users], :select],
+  ]
+
+  corpus "string literals", [
+    ["SELECT `users`.* FROM `users` WHERE `users`.`name` = 'it\\'s \\\\ x'", %w[users], :select],
+    # hand-written
+    ["SELECT * FROM users WHERE name = 'x FROM orders'", %w[users], :select],
+    ["SELECT * FROM users WHERE name = 'it''s FROM orders' AND id IN (SELECT user_id FROM payments)", %w[users payments], :select],
+    ["SELECT * FROM users WHERE name = E'it\\'s FROM orders' AND id IN (SELECT user_id FROM payments)", %w[users payments], :select],
+    ["SELECT * FROM `users` WHERE name = 'it\\'s FROM orders' AND id IN (SELECT user_id FROM payments)", %w[users payments], :select],
+    ["SELECT * FROM users WHERE path = 'C:\\' AND id IN (SELECT user_id FROM payments)", %w[users payments], :select],
+  ]
+
+  corpus "FROM that isn't a table (hand-written)", [
+    ['SELECT "orders".* FROM "orders" WHERE (EXTRACT(year FROM CURRENT_DATE) > $1)', %w[orders], :select],
+    ["SELECT EXTRACT(EPOCH FROM created_at) FROM orders", %w[orders], :select],
+    ["SELECT * FROM users WHERE name IS DISTINCT FROM 'x'", %w[users], :select],
+    ["SELECT * FROM users WHERE name IS NOT DISTINCT FROM nickname", %w[users], :select],
+    ["SELECT TRIM(BOTH ' ' FROM name), SUBSTRING(name FROM 1 FOR 3) FROM users", %w[users], :select],
+    ["SELECT CAST(total AS text) FROM orders", %w[orders], :select],
+  ]
+
+  corpus "functions in FROM (hand-written)", [
+    ["SELECT * FROM generate_series(1, 3) AS g(n), users", %w[users], :select],
+    ["SELECT * FROM unnest($1::int[]) AS u(id) JOIN users ON users.id = u.id", %w[users], :select],
+    ["SELECT * FROM json_each('[1,2]') j JOIN orders ON orders.id = j.value", %w[orders], :select],
+    ["SELECT * FROM (VALUES (1), (2)) AS v(id) JOIN users ON users.id = v.id", %w[users], :select],
+  ]
+
+  corpus "inserts", [
+    ['INSERT INTO "users" ("name") VALUES (?) RETURNING "id"', %w[users], :insert],
+    ["INSERT INTO `users` (`name`) VALUES ('c')", %w[users], :insert],
+    ['INSERT INTO "comments" ("body","post_id") VALUES (\'c\', 1), (\'d\', 1) ON CONFLICT  DO NOTHING RETURNING "id"', %w[comments], :insert],
+    ['INSERT INTO "orders" ("id","total","user_id") VALUES (1, 5, 1) ON CONFLICT ("id") DO UPDATE SET "total"=excluded."total","user_id"=excluded."user_id" RETURNING "id"', %w[orders], :insert],
+    ["INSERT INTO `comments` (`body`,`post_id`) VALUES ('c', 1), ('d', 1) AS `comments_values` ON DUPLICATE KEY UPDATE `body`=`comments`.`body`", %w[comments], :insert],
+    ["INSERT INTO `orders` (`id`,`total`,`user_id`) VALUES (1, 5, 1) AS `orders_values` ON DUPLICATE KEY UPDATE `id`=`orders_values`.`id`,`total`=`orders_values`.`total`,`user_id`=`orders_values`.`user_id`", %w[orders], :insert],
+    ['INSERT INTO "posts" ("title","user_id") VALUES (\'C:\\\', 1), (\'it\'\'s\', 1) ON CONFLICT  DO NOTHING RETURNING "id"', %w[posts], :insert],
+    ["INSERT INTO `posts` (`title`,`user_id`) VALUES ('C:\\\\', 1), ('it\\'s', 1) AS `posts_values` ON DUPLICATE KEY UPDATE `title`=`posts`.`title`", %w[posts], :insert],
+    # hand-written
+    ["INSERT INTO archived_orders (id, total) SELECT id, total FROM orders WHERE total = 0", %w[archived_orders orders], :insert],
+    ["INSERT INTO users(name) VALUES ('a')", %w[users], :insert],
+  ]
+
+  corpus "updates", [
+    ['UPDATE "orders" SET "total" = ? WHERE "orders"."user_id" = ?', %w[orders], :update],
+    ["UPDATE `users` SET `users`.`name` = 'z' WHERE `users`.`id` = 1", %w[users], :update],
+    ['UPDATE "orders" SET "total" = COALESCE("orders"."total", 0) + $1 WHERE "orders"."id" = $2', %w[orders], :update],
+    ['UPDATE "posts" SET title = \'it\'\'s\' WHERE "posts"."id" = ?', %w[posts], :update],
+    ['UPDATE "orders" AS "__active_record_update_alias" SET "total" = ? FROM "orders" INNER JOIN "users" ON "users"."id" = "orders"."user_id" WHERE "users"."name" = ? AND "orders"."id" = "__active_record_update_alias"."id"', %w[orders users], :update],
+    ['UPDATE "orders" "__active_record_update_alias" SET "total" = $1 FROM "orders" INNER JOIN "users" ON "users"."id" = "orders"."user_id" WHERE "users"."name" = $2 AND "orders"."id" = "__active_record_update_alias"."id"', %w[orders users], :update],
+    ["UPDATE `orders` INNER JOIN `users` ON `users`.`id` = `orders`.`user_id` SET `orders`.`total` = 8 WHERE `users`.`name` = 'a'", %w[orders users], :update],
+    # hand-written
+    ["UPDATE orders SET total = p.amount FROM payments p WHERE p.order_id = orders.id", %w[orders payments], :update],
+    ["UPDATE orders o, users u SET o.total = 0 WHERE o.user_id = u.id", %w[orders users], :update],
+  ]
+
+  corpus "deletes", [
+    ['DELETE FROM "payments" WHERE "payments"."amount" = ?', %w[payments], :delete],
+    ['DELETE FROM "payments" WHERE ("payments"."id") IN (SELECT "payments"."id" FROM "payments" INNER JOIN "orders" ON "orders"."id" = "payments"."order_id" WHERE "orders"."total" = ?)', %w[payments orders], :delete],
+    ["DELETE `payments` FROM `payments` INNER JOIN `orders` ON `orders`.`id` = `payments`.`order_id` WHERE `orders`.`total` = 0", %w[payments orders], :delete],
+    ['DELETE FROM "users" WHERE "users"."id" > $1 AND "users"."id" <= $2', %w[users], :delete],
+    # hand-written
+    ["DELETE FROM payments USING orders WHERE orders.id = payments.order_id", %w[payments orders], :delete],
+    ["DELETE FROM ONLY payments WHERE amount = 0", %w[payments], :delete],
+  ]
+
+  corpus "no tables", [
+    ["SELECT 1", [], :select],
+    ["SELECT NOW()", [], :select],
+    ["BEGIN", [], :other],
+    ["SAVEPOINT active_record_1", [], :other],
+    ["PRAGMA foreign_keys = ON", [], :other],
+    ["", [], :other],
+    ["   ", [], :other],
+  ]
+
+  corpus "malformed input", [
+    ["SELECT * FROM (users", %w[users], :select],
+    ["SELECT * FROM users)) JOIN orders ON 1 = 1", %w[users orders], :select],
+    ["SELECT * FROM", [], :select],
+    ["SELECT * FROM users WHERE name = 'unterminated FROM orders", %w[users], :select],
+    ['SELECT * FROM "unterminated', %w[unterminated], :select],
+    ["WITH", [], :other],
+    ["WITH x AS (", [], :other],
+    ["(((", [], :other],
+  ]
+
+  describe "operation" do
+    it "reads lowercase keywords and leading parens" do
+      expect(described_class.operation("  update users set name = 1")).to eq :update
+      expect(described_class.operation("((SELECT 1))")).to eq :select
+    end
+
+    it "reports writable CTEs by their outer statement" do
+      expect(described_class.operation("WITH d AS (DELETE FROM orders RETURNING *) SELECT * FROM d")).to eq :select
+    end
+
+    it "is :other for statements it doesn't classify" do
+      expect(described_class.operation("EXPLAIN SELECT 1")).to eq :other
+      expect(described_class.operation("REPLACE INTO users (id) VALUES (1)")).to eq :other
+    end
+  end
+
+  describe "fingerprint" do
+    def fingerprint(sql) = described_class.fingerprint(sql)
+
+    it "replaces literals and placeholders" do
+      expect(fingerprint("SELECT `users`.* FROM `users` WHERE `users`.`name` = 'it\\'s' AND `users`.`id` = 12 LIMIT 1"))
+        .to eq "SELECT `users`.* FROM `users` WHERE `users`.`name` = ? AND `users`.`id` = ? LIMIT ?"
+      expect(fingerprint('SELECT * FROM "users" WHERE "id" = $1 AND "active" = TRUE AND x = -1.5e3 AND y = :name'))
+        .to eq 'SELECT * FROM "users" WHERE "id" = ? AND "active" = ? AND x = -? AND y = ?'
+    end
+
+    it "keeps identifiers, keywords and casts" do
+      expect(fingerprint('select "t"."a"::int FROM t WHERE b IS NULL')).to eq 'select "t"."a"::int FROM t WHERE b IS NULL'
+    end
+
+    it "matches includes loads with IN lists of different lengths" do
+      expect(fingerprint('SELECT "posts".* FROM "posts" WHERE "posts"."user_id" IN (?, ?)'))
+        .to eq fingerprint('SELECT "posts".* FROM "posts" WHERE "posts"."user_id" IN (?, ?, ?)')
+      expect(fingerprint('SELECT "posts".* FROM "posts" WHERE "posts"."user_id" IN ($1, $2)'))
+        .to eq 'SELECT "posts".* FROM "posts" WHERE "posts"."user_id" IN (?)'
+      expect(fingerprint("SELECT `users`.* FROM `users` WHERE `users`.`name` IN ('a', 'b', 'c')"))
+        .to eq fingerprint("SELECT `users`.* FROM `users` WHERE `users`.`name` IN ('d')")
+    end
+
+    it "matches insert_all calls with different row counts" do
+      two = 'INSERT INTO "comments" ("body","post_id") VALUES (\'c\', 1), (\'d\', 1) ON CONFLICT  DO NOTHING RETURNING "id"'
+      three = 'INSERT INTO "comments" ("body","post_id") VALUES (\'c\', 1), (\'d\', 1), (\'e\', 2) ON CONFLICT  DO NOTHING RETURNING "id"'
+
+      expect(fingerprint(two)).to eq 'INSERT INTO "comments" ("body","post_id") VALUES (?) ON CONFLICT DO NOTHING RETURNING "id"'
+      expect(fingerprint(three)).to eq fingerprint(two)
+      expect(fingerprint("INSERT INTO `posts` (`title`) VALUES ('C:\\\\'), ('it\\'s') AS `posts_values`"))
+        .to eq "INSERT INTO `posts` (`title`) VALUES (?) AS `posts_values`"
+    end
+
+    it "keeps rows that aren't all literals" do
+      expect(fingerprint("INSERT INTO t (a, b) VALUES (DEFAULT, 1), (DEFAULT, 2)"))
+        .to eq "INSERT INTO t (a, b) VALUES (DEFAULT, ?), (DEFAULT, ?)"
+    end
+
+    it "drops comments and query-log tags" do
+      expect(fingerprint('/*app:x*/ SELECT "users".* FROM "users" /*line:12*/'))
+        .to eq fingerprint('SELECT "users".* FROM "users" /*line:99*/')
+      expect(fingerprint('SELECT "users".* FROM "users" /*line:12*/')).to eq 'SELECT "users".* FROM "users"'
+    end
+
+    it "squishes whitespace" do
+      expect(fingerprint("  SELECT *\n\tFROM   users  ")).to eq "SELECT * FROM users"
+    end
+
+    it "keeps different statements apart" do
+      expect(fingerprint("SELECT * FROM users WHERE id = 1")).not_to eq fingerprint("SELECT * FROM users WHERE id IS NULL")
+      expect(fingerprint("SELECT * FROM users")).not_to eq fingerprint("SELECT * FROM orders")
+    end
+  end
+
+  describe "totality" do
+    it "never raises" do
+      random = Random.new(42)
+      alphabet = ["(", ")", "'", '"', "`", "[", "]", "\\", "/*", "*/", "--", "$1", "?", ":", "::", ",", ".", " ", "\n",
+                  "FROM", "JOIN", "WITH", "AS", "UPDATE", "USING", "INTO", "SELECT", "VALUES", "x", "1", "é"]
+
+      500.times do
+        sql = Array.new(random.rand(30)) { alphabet.sample(random:) }.join
+        expect { described_class.tables(sql) }.not_to raise_error, sql
+        expect { described_class.operation(sql) }.not_to raise_error, sql
+        expect { described_class.fingerprint(sql) }.not_to raise_error, sql
+      end
+    end
+
+    it "accepts binary and invalid encodings" do
+      sql = "SELECT * FROM users WHERE data = '\xFF\xFE'".b
+
+      expect(described_class.tables(sql)).to eq %w[users]
+      expect(described_class.tables("SELECT * FROM users WHERE x = '\xFF'")).to eq %w[users]
+      expect(described_class.fingerprint(sql)).to eq "SELECT * FROM users WHERE data = ?"
+    end
+  end
+end
