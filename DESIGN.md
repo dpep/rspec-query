@@ -1,6 +1,6 @@
-# rspec-query design (v0.1)
+# rspec-query design
 
-Internal working doc. The README is written separately.
+Internal working doc: how the gem is built and why. The README is the user guide.
 
 ## Core abstraction
 
@@ -12,14 +12,14 @@ to `ActiveSupport::Notifications` or parses SQL.
 ```
 block --Capture--> Queries[Query] --narrow--> compare --> Formatter (failure)
                         ^
-                    SQL (tables, operation, fingerprint)
+                    SQL (tables, write_tables, operation, fingerprint)
 ```
 
 The public spine is one matcher, `query(...)`, whose argument names *what* was
 queried. Two siblings take the same argument: `only_query(...)` (these and
 nothing else) and `write_to_database(...)` (writes).
 
-## Public API (complete list for v0.1)
+## Public API
 
 ```ruby
 # any query
@@ -27,162 +27,185 @@ expect { cache.fetch(:user) }.not_to query
 expect { User.first }.to query.once
 expect { report.run }.to query.at_most(5).times
 
-# at least these tables: String, Symbol, or model class (via table_name)
+# at least these: a table (String or Symbol), a model, or a Regexp over the SQL
 expect { checkout }.not_to query(:payments)
 expect { checkout }.to query(Order).twice
 expect { checkout }.to query(:users, :orders)          # touches each
 expect { checkout }.not_to query(:payments, :refunds)  # touches neither
 expect { checkout }.to query(users: 1, Order => 2)     # per-table counts
-expect { report.run }.to query(orders: 1..3)
+expect { report.run }.to query(orders: 1..3, /COUNT\(/ => 1)
+expect { checkout }.to query(:orders).matching(/UPDATE/).once
 
 # only these tables
 expect { checkout }.to only_query(:users, :orders)
-expect { checkout }.to only_query(users: 1, orders: 2)  # exactly these queries
+expect { checkout }.to only_query(users: 1, orders: 2)
 
-# writes (inserts, updates, deletes)
+# writes
 expect { profile.show }.not_to write_to_database
 expect { checkout }.to write_to_database(orders: 1, payments: 1)
 
 expect { get :index }.not_to cause_n_plus_one
+expect { get :index }.not_to cause_n_plus_one.on(:comments).matching(/post_id/)
 
 queries = capture_queries { checkout }
 expect(queries.tables).to contain_exactly("users", "orders")
 expect(queries.writes.touching(:orders).size).to eq 1
-expect(queries.map(&:sql)).to include(/FOR UPDATE/)
 ```
 
-### Target grammar (shared by `query`, `only_query`, `write_to_database`)
+### Targets (shared by `query`, `only_query`, `write_to_database`)
 
-A **target** is a String or Symbol (a table name, compared with `to_s`) or an
-ActiveRecord model class (its `table_name`). Anything else raises
-`ArgumentError`. Normalization lives in one function,
-`RSpec::Query.table_name(target)`, which `Queries#touching` also uses.
+A target normalizes to a **key**: a table name, or a `Regexp` kept as a pattern.
 
-| form | `to query` passes when | `not_to query` passes when |
+- A String or Symbol is a table name (`to_s`).
+- A model is its `table_name`. A model with no table (an abstract class) raises,
+  and so does an STI subclass that shares its base class's table: the STI type
+  is a bind, so a query on `Car` looks exactly like one on `Truck`. The error
+  names the table to use instead.
+- A `Regexp` matches `sql_without_comments` (see SQL analysis), so query-log
+  tags can't satisfy it.
+- Anything else raises `ArgumentError`.
+
+Table names go through `RSpec::Query.table_name(target)`, which
+`Queries#touching` also uses. Every table comparison goes through
+`RSpec::Query.same_table?`: names match when they're equal, or when one side is
+schema-qualified and its last segment equals the other's bare name. Two
+different schemas never match.
+
+| form | `to` passes when | `not_to` passes when |
 |---|---|---|
 | (none) | at least one query | no queries |
-| `t` | some query touches `t` | no query touches `t` |
-| `t1, t2` | each target is touched | no target is touched |
-| `t1 => n, t2 => m` | each table's count matches (an Integer exactly, or a Range by cover) | raises |
+| `t` | some query hits `t` | no query hits `t` |
+| `t1, t2` | each target is hit | no target is hit |
+| `t1 => n, t2 => m` | each target's count matches (Integer exactly, Range by cover) | raises |
 | `t1, t2 => n` | mixed: a bare target means "at least once" | raises |
 
-Multiple targets follow RSpec's `include` precedent: `to include(a, b)` means
-all of them and `not_to include(a, b)` means none. A query counts once for a
-table however often it names it (self-joins). Symbols and model classes can mix
-in one hash (`users: 1, Order => 2`). The method accepts a trailing positional
-Hash as well as keywords, because non-Symbol keys arrive that way.
+Multiple targets follow RSpec's `include`: `to include(a, b)` means all of them
+and `not_to include(a, b)` means none. Counts are per target: a query counts
+once for each table it names, so one joined query counts for both tables. The
+method accepts a trailing positional Hash, because non-Symbol keys arrive that
+way.
 
 ### `query` vs `only_query`
 
-`only_query(targets)` means `query(targets)` **plus** "no query touches an
-unlisted table". Both use the same grammar, and a bare target means "at least
-once" in both. So the only difference is exclusivity, and the owner's
-distinction between "queries at least these" and "queries only these" maps onto
-the two names exactly. A query with no tables (`SELECT 1`) touches nothing
-unlisted. With a hash, `only_query` is the exact list of queries the block
-makes. To allow a table without requiring it, give it a Range (`orders: 0..`).
+`only_query(targets)` means `query(targets)` **plus** "every query is listed". A
+query is listed when it matches a listed pattern, or when every table it names
+is listed. A query with no tables is listed only if it's a read (`SELECT 1`);
+`PRAGMA`, `SET` and unparsed statements are unlisted. To allow a table without
+requiring it, give it a Range (`orders: 0..`).
 
-It's a sibling, not `query(...).only`, for these reasons:
+With a hash, `only_query` gives per-table counts, not a statement count: one
+`eager_load` query satisfies `only_query(posts: 1, users: 1)`. A statement
+count is `query.once`.
+
+It's a sibling, not `query(...).only`:
 
 - **The strength shows up front.** `.only` trails after what can be a long hash,
-  is easy to miss when reading, and is easy to drop silently in a diff. It also
-  reaches back and changes what the arguments mean.
+  is easy to miss when reading and to drop in a diff, and reaches back to change
+  what the arguments mean.
 - **One matcher, one meaning.** `query(...)` never changes meaning because of a
   chain added later.
-- **The negation is equally unclear either way**, so it's refused in both forms
-  (below). There's nothing to win there.
+- **The negation is unclear either way**, so it's refused in both forms.
 
-`only_query` needs at least one target. `make_queries` (the alias, below) has
-no `only_` twin, because `only_query` doesn't collide with `let(:query)`.
+`only_query` needs at least one target, and doesn't take `.matching` (a
+`Regexp` target allows those queries instead).
 
-### Count chains
+### Chains
 
 `once`, `twice`, `exactly(n)`, `at_least(n)`, `at_most(n)` and `times` (sugar)
-come from rspec-notifications. Counts must be non-negative Integers, or the
-chain raises `ArgumentError`. They apply with no target (all queries) or with
-exactly one target (queries touching it). With two or more targets, or with a
-hash, they raise `ArgumentError` ("use a hash for per-table counts"), because a
-total across tables is ambiguous.
+follow rspec-notifications. Counts are non-negative Integers. A count chain
+applies with no target (all queries) or one target. With more targets, or a
+hash, it raises and suggests the hash.
+
+`.matching(pattern)` narrows the queries before targets and counts apply. A
+`Regexp` matches; a String matches as a substring. Both see
+`sql_without_comments`.
+
+**Each chain is used once.** A second count, a second `.matching`, or a second
+`.on` would silently replace the first, so each raises and says what to write:
+the hash form for a range (`query(users: 3..5)`), `exactly(n)` when two counts
+meet at one number, a lookahead Regexp for two patterns, and one `.on` with
+every target.
 
 ### Refused combinations (all `ArgumentError`)
 
-- `not_to` with a count chain or a hash. Does it mean "never" or "any number but
-  n"? This is the house rule from rspec-notifications.
-- `not_to only_query(...)`. "Not (each of these and nothing else)" mixes "a
-  listed table was skipped" with "an unlisted one was touched". Say which one
-  you mean: `not_to query(:other)`, or a count.
-- `only_query` with no targets.
-- A count chain with more than one target, or with a hash.
+- `not_to` with a count or a hash: "never" or "any number but n"?
+- `not_to only_query(...)`, which mixes "a listed table was skipped" with "an
+  unlisted one was touched". Say which: `not_to query(:other)`, or a count.
+- `only_query` with no targets, or with `.matching`.
+- A count chain with several targets or a hash.
+- A second count, `.matching` or `.on`.
+- Abstract-class and STI-subclass targets.
+- `cause_n_plus_one(targets)`; the error points at `.on`.
+- A value instead of a block (`expect(x).to query`).
+
+Every refusal says what to write instead.
 
 ### `write_to_database(*targets)`
 
-This is the same matcher class with the operation filter set to writes
-(`:insert`, `:update`, `:delete`). It has the same grammar, chains and refusals,
-but no `only_` form in v0.1. For "writes only to orders", use
-`expect(capture_queries { ... }.writes.tables).to eq ["orders"]`.
+The same matcher class, scoped to writes. A write is any statement with
+`write_tables`: INSERT, UPDATE, DELETE, TRUNCATE, and a writable CTE inside a
+SELECT. A table target counts only statements that **write** it, so
+`DELETE FROM posts WHERE user_id IN (SELECT id FROM users)` is a write to
+`posts`, not `users`. Same grammar, chains and refusals; no `only_` form. For
+"writes only to orders", use `capture_queries { ... }.writes.tables`.
 
 ### Where the folding stops
 
 - **Writes get a second verb, not `.writes` or `query(orders: {insert: 1})`.**
   `not_to write_to_database` reads correctly with no docs, while
-  `not_to query.writes` makes the reader parse a modifier under negation. Nested
-  per-operation hashes are a mini-language. Per-operation counts belong in
-  `capture_queries` (`queries.writes.touching(:orders)`).
+  `not_to query.writes` makes the reader parse a modifier under negation.
+  Per-operation counts belong in `capture_queries`.
 - **N+1 is its own matcher.** It asks a different question (are there repeats?)
-  and takes no targets and no counts.
-- **`.matching(regex)` is cut** (see below). If it's added later, it becomes one
-  more filter on the same class.
+  and takes no counts. `.on(*targets)` and `.matching` narrow which N+1s count.
 
 ### Name collision: `query`
 
-Nothing in rspec-expectations, rspec-rails, actionpack or rack-test defines
-`query` in example scope. Capybara's `def query` methods are instance methods on
-its matcher classes (`capybara/rspec/matchers/have_selector.rb`), not DSL
-methods. The real collision is **user code**: `let(:query)`, `subject(:query)`
-and `def query` are common in GraphQL and search/query-object specs (the
-graphql-ruby, mastodon and faraday specs on this machine all have one). A `let`
-is defined on the example group, so it shadows `RSpec::Matchers#query` there.
-`query(:users)` then raises a wrong-arity error, and a bare `query` returns the
-user's value.
+`query` collides in two places:
 
-So there's one alias, **`make_queries`**, as the escape hatch for those groups.
-It reads naturally (`not_to make_queries`, `to make_queries(users: 1)`) and
-echoes db-query-matchers' `make_database_queries`, which many users already
-know. `query` stays primary: it's the gem's name, it's short, and the collision
-only affects groups that already use the name. The README names the symptom.
+- **Capybara.** `Capybara::DSL` defines `query` (it's in `NODE_METHODS`), and
+  capybara/rspec and rspec-rails include it into feature and system groups
+  after `RSpec::Matchers`. So the gem includes `CapybaraQuery` into
+  `type: :feature` and `type: :system` in `before(:suite)`, when every
+  group's Capybara include is already in place, and that puts the matcher back.
+- **User code.** `let(:query)`, `subject(:query)` and `def query` are common in
+  GraphQL and query-object specs. A `let` is defined on the group itself, so it
+  always wins: `query(:users)` raises
+  `wrong number of arguments (given 1, expected 0)`, and a bare `query` returns
+  the user's value.
+
+**`make_queries`** is the alias for those groups. It reads naturally
+(`not_to make_queries`) and echoes db-query-matchers' `make_database_queries`.
+`query` stays primary: it's the gem's name and it's short. `only_query` needs
+no twin, since nothing else defines it.
 
 ### `cause_n_plus_one`
 
-This is a verb on the block, like `query`, `raise_error` and `change`. The
-sketch's `have_n_plus_one` reads as a predicate on a value. It has no chains.
-`to` is allowed, so a known N+1 can be pinned and its fix noticed.
+A verb on the block, like `query`, `raise_error` and `change`. `to` is allowed,
+so a known N+1 can be pinned and its fix noticed. When the matcher finds
+identical reads from different stacks, its message says so, so the listing
+doesn't look like a contradiction.
 
 ### `capture_queries { }`
 
-It returns a `Queries`. It's defined on `RSpec::Matchers` next to the matchers,
-as in the sibling gem, so every example can use it with no setup. If the block
-raises, the exception propagates.
+Returns a `Queries`. It's defined on `RSpec::Matchers` next to the matchers, so
+every example can use it with no setup. If the block raises, the exception
+propagates.
 
-### Cut from the sketch, and why
+### Not included, and why
 
-- **Snapshots (`match_query_snapshot`).** They need a file format, an update
-  flow and cleanup of obsolete files, for output that changes whenever Arel
-  does: a Rails upgrade would rewrite every snapshot at once.
-  `Query#fingerprint` is a plain string, so anyone who wants snapshots can pipe
-  `capture_queries { }.map(&:fingerprint)` into an existing snapshot gem.
-- **`query_database`, `query_table`, `only_query_tables`, `write_to_tables`.**
-  They fold into `query`, `only_query` and `write_to_database`.
-- **`.on(:table)`, `.selects` and other per-operation chains.** The target
+- **Snapshots.** They need a file format, an update flow and cleanup, for output
+  that changes whenever Arel does. `Query#fingerprint` is a plain string, so
+  `capture_queries { }.map(&:fingerprint)` pipes into any snapshot gem.
+- **Per-operation chains (`.selects`) and `.on` for `query`.** The target
   argument already says which table, and `capture_queries` covers the long tail.
-- **`.matching(regex)`.** `capture_queries` plus `include(/regex/)` covers it.
-  It's the first candidate to add if users ask.
-- **A `model` field.** It's derivable from `name` ("User Load"), and it would be
-  a second vocabulary for what `tables` already says.
-- **`duration`.** Timing inside a test suite is noise, and asserting on it
-  invites flaky specs.
+- **A `model` field.** Derivable from `name` ("User Load"), and a second
+  vocabulary for what `tables` already says.
+- **`duration`.** Timing inside a test suite is noise.
 - **A connection field and per-database filtering.** See Multiple databases.
-- **Scaling runs in the style of n_plus_one_control.** They're a different
-  technique with their own setup DSL.
+- **Scaling runs in the style of n_plus_one_control.** A different technique
+  with its own setup DSL.
+- **Counting `load_async` work that runs on an executor inside the block.**
+  See Capture.
 
 ## Model
 
@@ -191,327 +214,216 @@ raises, the exception propagates.
 | field | source |
 |---|---|
 | `sql` | `payload[:sql]`, as executed |
-| `name` | `payload[:name]` ("User Load", "User Create", "SQL"; can be nil) |
-| `binds` | `payload[:type_casted_binds]`, called first if it responds to `call` (cache hits pass a lambda; see `cache_notification_info` in `abstract/query_cache.rb`) |
-| `cached` | `payload[:cached]` is true (the key is present only on cache hits) |
-| `operation` | `SQL.operation(sql)`: `:select`, `:insert`, `:update`, `:delete` or `:other` |
-| `tables` | `SQL.tables(sql)`: an Array of String, unique, in first-seen order |
-| `fingerprint` | `SQL.fingerprint(sql)`: the normalized SQL String (not a hash, so it's readable in failures) |
-| `backtrace` | app frames only, cleaned (see Call site); `[]` when there are none |
+| `sql_without_comments` | `SQL.strip_comments(sql)`; what patterns match |
+| `name` | `payload[:name]` ("User Load", "SQL"; can be nil) |
+| `binds` | `payload[:type_casted_binds]`, called first if it responds to `call` (cache hits pass a lambda) |
+| `cached` | `payload[:cached]` is true |
+| `operation` | `SQL.operation(sql)`: `:select`, `:insert`, `:update`, `:delete` (including TRUNCATE) or `:other` |
+| `tables` | `SQL.tables(sql)`: every table named, unique, first-seen order |
+| `write_tables` | `SQL.write_tables(sql)`: the tables the statement writes |
+| `fingerprint` | `SQL.fingerprint(sql)`: normalized SQL, readable in failures |
+| `backtrace` | app frames only, cleaned (see Call site) |
+| `batch` | issued by ActiveRecord's batch iteration (see Capture) |
 
-Methods: `cached?`, `read?` (`:select`), `write?` (`:insert`, `:update`,
-`:delete`) and `source` (`backtrace.first`). `:other` (PRAGMA, SET, TRUNCATE,
-...) counts as neither a read nor a write.
+Methods:
 
-`RSpec::Query::Query` stutters, but the concept is "a query" and the file is
-`query/query.rb`. One name per concept is better than a synonym.
+- `write?` is `write_tables.any?`, so a writable CTE makes a SELECT a write.
+  `operation` stays the leading statement, for display.
+- `read?` is a `:select` that isn't a write. `:other` (PRAGMA, SET, DDL) is
+  neither.
+- `cached?`, `batch?`, `source` (`backtrace.first`).
+- `call_stack` is `backtrace.uniq`; the N+1 rule groups on it.
+- `touches?(table, writes:)` compares against `tables`, or `write_tables` for
+  writes, through `same_table?`.
+
+`RSpec::Query::Query` stutters, but the concept is "a query". One name per
+concept beats a synonym.
 
 ### `RSpec::Query::Queries` (the collection)
 
-It wraps a frozen Array and provides `include Enumerable`, `each`, `size`,
-`empty?`, `[]` and `to_a`. The narrowing methods return `Queries`, so they
-chain:
+It wraps a frozen Array: `Enumerable`, `each`, `size`, `empty?`, `[]`, `last`
+and `to_a`. Narrowing methods return `Queries`, so they chain: `reads`,
+`writes`, `touching(target)`, `matching(pattern)`, `select`/`filter` and
+`reject`.
 
-- `tables` returns an Array of String, unique across all the queries.
-- `reads` and `writes`.
-- `touching(target)` returns the queries whose `tables` include the target's
-  table.
-- `n_plus_ones` returns an Array of `Queries`, one per N+1 group (see the rule
-  below).
+After `writes`, the collection is in write mode: `tables` and `touching` mean the
+tables written. `n_plus_ones` returns an Array of `Queries`, one per N+1 group.
 
-`inspect` delegates to the Formatter listing, so a `capture_queries` result
-prints readably when an `expect(queries)...` fails.
-
-Matchers use only these methods. That's the seam between the data lane and the
-matcher lane.
+`inspect` delegates to the Formatter listing, so a failing
+`expect(queries)...` prints readably. RSpec truncates that listing in
+`be_empty`'s message, so the README steers to `size` or `not_to query`.
 
 ## Capture
 
-`RSpec::Query::Capture.call(&block)` returns a `Queries`. It works in three
-steps:
+`RSpec::Query::Capture.call(&block)` returns a `Queries`:
 
-1. **Materialize pending transactions** on every pool that has a leased
-   connection:
-   `ActiveRecord::Base.connection_handler.connection_pool_list(:all).each { |p| p.active_connection?&.materialize_transactions }`.
-   `active_connection?` returns the connection itself on both 7.1 and 8.1
-   (`connection_pool.rb`), and `connection_pool_list(:all)` exists on both.
-   This mirrors `assert_queries_count` (`activerecord/testing/query_assertions.rb`),
-   which does the same for `ActiveRecord::Base.lease_connection` only. Without
-   it, a transactional-fixtures test sees its lazy `BEGIN`/`SAVEPOINT` fire
-   inside the block (confirmed on sqlite with AR 8.1). Ignoring `:transaction`
-   hides that too, but materializing keeps the result right for users who stop
-   ignoring it.
-2. **Subscribe**:
-   `ActiveSupport::Notifications.subscribed(callback, "sql.active_record") { yield }`.
-   The subscription is global, so queries from other threads (a Capybara
-   server, async loads) are captured too, as in Rails' assertions and in
-   rspec-notifications. Appends go through a Mutex.
-3. **Record.** The callback (`->(*, payload)`, the same shape as Rails'
-   `SQLCounter#call`) runs synchronously on the querying thread, so it reads
-   `caller` there. It drops ignored payloads before building a `Query`, so
-   noise is never parsed.
+1. **Materialize pending transactions** on every pool with a leased connection,
+   as `assert_queries_count` does for the primary connection. Without it, a
+   transactional-fixtures test sees its lazy `BEGIN`/`SAVEPOINT` fire inside
+   the block.
+2. **Subscribe** to `sql.active_record` for the block. The subscription is
+   global, so queries from other threads (a Capybara server) are captured too,
+   as in Rails' assertions. Appends go through a Mutex.
+3. **Record.** The callback runs on the querying thread, so it reads `caller`
+   there. It drops ignored payloads before building a `Query`, so noise is never
+   parsed.
 
-`load_async` results are instrumented through `FutureResult::EventBuffer` and
-flushed on the thread that consumes them (`future_result.rb`), so they're
-captured. Their backtrace is wherever the result was consumed.
+**Batches.** A query is a batch load when a frame in ActiveRecord's
+`relation/batches` comes before the first app frame. A query in the block that
+`find_each` yields to has an app frame first, so it isn't one.
+
+**`load_async`** results are instrumented through `FutureResult::EventBuffer`
+and flushed on the thread that consumes them. A query counts in the block that
+uses its result. One that runs on an executor inside the block and isn't used
+there isn't counted, which matches Rails' own assertions.
 
 ### Ignored by default
 
-`RSpec::Query.ignore` is a plain mutable Array. It defaults to
+`RSpec::Query.ignore` is a plain mutable Array, defaulting to
 `[:schema, :transaction, :cached]`:
 
 | entry | drops |
 |---|---|
-| `:schema` | `payload[:name] == "SCHEMA"` (PRAGMA and pg_attribute reflection, type-map loads) |
-| `:transaction` | `payload[:name] == "TRANSACTION"`: BEGIN, COMMIT, ROLLBACK, SAVEPOINT and RELEASE (`abstract/savepoints.rb`, and each adapter's `begin_db_transaction`) |
-| `:cached` | `payload[:cached]` (query-cache hits, which aren't a database round trip) |
-| a `Regexp` | `payload[:sql]` matches; use this for app noise such as advisory locks and feature flags |
+| `:schema` | `payload[:name] == "SCHEMA"` |
+| `:transaction` | `payload[:name] == "TRANSACTION"`: BEGIN, COMMIT, ROLLBACK, SAVEPOINT, RELEASE |
+| `:cached` | `payload[:cached]` |
+| a `Regexp` | `payload[:sql]` matches, comments included, so a query-log tag can be ignored |
 
-```ruby
-RSpec::Query.ignore << /pg_try_advisory_lock/   # app noise
-RSpec::Query.ignore.delete(:cached)             # count cache hits
-```
+Any other entry raises `ArgumentError` before the block runs. One list holds
+one concept ("queries that don't exist for this gem") in place of three
+booleans plus a regex list. Rails filters the same three things.
 
-Any other kind of entry raises `ArgumentError` at capture time. A single list
-holds a single concept ("queries that don't exist for this gem") in place of
-three booleans plus a regex list. Rails filters the same three things:
-`SQLCounter#call` skips `cached` queries and drops `name == "SCHEMA"`, and its
-`materialize_transactions` call handles the lazy BEGIN. This list is the whole
-configuration surface, so there's no `configure` block for a single setting.
+An `around` hook restores the list after every example, so a change inside an
+example stays there, and a change at load time (`spec_helper.rb`) applies to
+every example. This list is the whole configuration surface.
 
 ### Call site
 
-The callback cleans `caller` with a single module-level
-`ActiveSupport::BacktraceCleaner.new`, plus two additions:
+The callback cleans `caller` with one module-level
+`ActiveSupport::BacktraceCleaner.new`, which already silences gems, stdlib and
+`<internal:` frames. It adds:
 
-- A silencer for this gem's own `lib/` directory. It's needed when the gem is
-  loaded from a path, as in our own specs. Installed gems are already silenced
-  by the default gem silencer.
-- A filter that strips the `Dir.pwd + "/"` prefix, to keep display paths short.
+- a silencer for this gem's own `lib/`, needed when the gem loads from a path;
+- a silencer for gem executables (`bin/rspec`), which the gem silencer misses;
+- a filter that strips the `Dir.pwd + "/"` prefix.
 
-`BacktraceCleaner.new` silences gems, stdlib and `<internal:` frames (see
-`initialize` in `active_support/backtrace_cleaner.rb`, 7.1 through 8.1). What
-remains is app code and spec files. Use `clean(caller)`: `clean` exists on 7.1
-and later, while `first_clean_frame` and `clean_locations` are 8.x only.
-
-Don't use `Rails.backtrace_cleaner`. It's `:nodoc:` and needs Rails loaded.
-Worse, its `APP_DIRS_PATTERN` (`railties/lib/rails/backtrace_cleaner.rb`) keeps
-`test/` but silences `spec/`, so a query issued straight from an example would
-get no call site.
-
-The cost is one `caller` per captured query, and only inside matcher blocks.
-That's fine for tests; measure before optimizing it.
+Not `Rails.backtrace_cleaner`: it's `:nodoc:`, needs Rails, and silences `spec/`,
+so a query issued straight from an example would get no call site.
 
 ## SQL analysis: a tokenizer, not pg_query
 
-`RSpec::Query::SQL` exposes three module functions, `tables(sql)`,
-`operation(sql)` and `fingerprint(sql)`. All three are built on one private
-`tokenize(sql)` (StringScanner).
+`RSpec::Query::SQL` exposes `tables`, `write_tables`, `operation`, `fingerprint`
+and `strip_comments`, all built on one private tokenizer (StringScanner).
 
-Why not pg_query: it's a native extension that only parses the Postgres
-dialect. That's a heavy dependency for a test helper, and it would leave sqlite
-and mysql on a second code path. The ActiveRecord SQL this gem sees is regular
-enough for a tokenizer, and one tokenizer covers all three adapters.
+pg_query is a native extension that only parses Postgres. That's heavy for a
+test helper, and it would leave sqlite and mysql on a second path. ActiveRecord's
+SQL is regular enough for a tokenizer, and one covers all three adapters.
 
-**Tokens** are quoted identifiers (`"x"`, `` `x` ``, `[x]`), unquoted words,
-string literals (`'...'` with `''` escapes, and `E'...'`), numbers,
-placeholders (`?`, `$1`, `:name`) and punctuation. Comments (`/* */` and `--`)
-are dropped first. This matters because Rails query-log tags arrive as
-comments. There's no dialect switch: `"..."` is always an identifier, since
-AR's mysql adapter quotes identifiers with backticks and strings with single
-quotes.
+**Tokens** are quoted identifiers (`"x"`, `` `x` ``, and `[x]` where a name can
+start), unquoted words, string literals (`'...'`, `E'...'`, postgres
+dollar quotes), numbers, placeholders and punctuation. Comments are dropped, and
+`strip_comments` exposes the same thing for pattern matching. Offsets are
+bytes, so non-ASCII literals don't shift the token slices.
 
-**tables** walks the token stream with a paren stack:
+**tables** walks the tokens with a paren stack. It reads a name after `FROM`,
+`JOIN`, `INTO`, `UPDATE`, `TRUNCATE`, `TABLE` and DDL keywords, follows comma
+lists, skips aliases, functions and expression parens (`EXTRACT(year FROM x)`),
+and drops CTE names, which are scoped to their `WITH`. Schema-qualified names
+are kept as written.
 
-- After `FROM`, `JOIN`, `INTO` or `UPDATE` (and so `DELETE FROM`), take the next
-  identifier, joining `a . b` into `"a.b"` (the schema is kept as written). Then
-  follow `,` for comma joins, skipping `AS alias` and bare aliases.
-- Skip `LATERAL` and `ONLY`. An identifier followed by `(` is a function
-  (`generate_series(...)`), not a table.
-- A `(` followed by `SELECT` or `WITH` opens a subquery, which is scanned
-  normally. Any other `(` opens an expression, and a `FROM` inside it is ignored
-  (`EXTRACT(year FROM x)`, `SUBSTRING(x FROM 1)`, `TRIM(... FROM x)`).
-- `IS [NOT] DISTINCT FROM` isn't a table position.
-- For `WITH [RECURSIVE] name AS (...)`, collect the CTE names and remove them
-  from the result. AR quotes the definition but not the reference, as in
-  `WITH "p" AS (...) ... JOIN p` (seen on sqlite).
+**write_tables** is the INSERT, UPDATE, DELETE and TRUNCATE targets, including
+writes inside CTEs. Tables only read in a subquery or join aren't in it.
 
-**operation** is the first keyword. For `WITH ...` it's the first keyword after
-the CTE list closes at depth 0. Writable CTEs (`WITH d AS (DELETE ...) SELECT`)
-report `:select`; that's accepted.
+**operation** is the first keyword, or for `WITH ...` the first keyword after
+the CTE list. TRUNCATE is `:delete`.
 
-**fingerprint** turns literals and placeholders into `?`, turns a paren group
-that holds only `?`s into `(?)`, collapses repeated `(?)` groups after `VALUES`
-into one, and squishes whitespace. Case is kept. This is needed because
-`insert_all` inlines literals (`VALUES ('c'), ('d')` on sqlite with AR 8.1), and
-`includes` emits `IN (?, ?)` lists whose length varies.
+**fingerprint** turns literals and placeholders into `?`, collapses `IN (?, ?)`
+lists and repeated `VALUES` groups, and squishes whitespace. That makes
+`includes` and `insert_all` output stable across row counts.
 
-**Accuracy bar.** It must be exact for everything Arel emits on sqlite,
-postgres, and mysql2/trilogy: `where`, `joins`, `includes`/`preload`/`eager_load`,
-subqueries (`where(id: Post.select(...))`), `.with` CTEs, `insert_all`,
-`upsert_all`, `update_all`, `delete_all`, `exists?`, `count` and `pluck`.
-Hand-written SQL with joins, subqueries, CTEs and comma joins is covered by the
-corpus specs. Anything beyond that is best effort.
+**Accuracy bar.** Exact for everything Arel emits on sqlite, postgres and
+mysql2/trilogy. Hand-written SQL is covered by the corpus specs and otherwise
+best effort.
 
-**Failure mode.** The tokenizer is total: it never raises, and the worst case
-is `tables == []`. There's no "unparsed" flag, because nothing would branch on
-it. Every failure message lists each query with its tables, so a misparse shows
-up as `[]` next to SQL a human can read. `SELECT 1` legitimately has no tables.
+**Failure mode.** The tokenizer never raises; the worst case is `tables == []`.
+Every failure lists each query with its tables, so a misread shows up as
+`(no tables)` next to SQL a human can read.
 
 ## N+1 rule
 
-`Queries#n_plus_ones` groups the **reads** by `[fingerprint, backtrace]`, and
-every group of size 2 or more is an N+1.
+`Queries#n_plus_ones` takes the reads, drops batch loads, and groups by
+`[fingerprint, call_stack]`. Every group of 2 or more is an N+1.
 
-- **The full cleaned backtrace, not the first frame.** Every iteration of a loop
-  has an identical stack, so grouping by the whole stack loses no detections.
-  It also stops two different callers of one shared helper line from being
-  lumped together. Prosopite keys on the call stack for the same reason.
-- **No app frames.** `backtrace == []` is just another key, so those queries
-  group by fingerprint alone. No special case is needed.
-- **Reads only.** Writes in a loop are often deliberate, and flagging them would
-  make `not_to cause_n_plus_one` noisy.
-- **Cached hits** are already excluded by the default ignore list.
-- **The threshold is 2, fixed.** Test data is small, and any repeat of the same
-  query from the same stack is the definition of an N+1. There's no config for
-  it until someone shows a false positive that the stack key doesn't already
-  prevent.
-- **Queries issued directly from the example count** (`2.times { User.find(1) }`),
-  because spec frames are app frames. That's an N+1 the author wrote.
+- **The whole de-recursed stack, not the first frame.** Every loop iteration has
+  the same stack, so the whole stack loses no detections and stops two callers
+  of one shared helper from being lumped together. Dropping repeated lines
+  (`backtrace.uniq`) puts each level of a recursion on one stack. Prosopite
+  keys on the call stack for the same reason.
+- **Reads only.** Writes in a loop are often deliberate.
+- **Batch loads excluded.** `find_each` and `in_batches` repeat their load by
+  design. A query the block makes once per batch still counts; `.on` narrows.
+- **Threshold 2, fixed.** Test data is small; no config until someone shows a
+  false positive the stack key doesn't prevent.
+- **Queries issued from the example count** (`2.times { User.find(1) }`),
+  because spec frames are app frames.
 
 ## Failure messages
 
-These follow the sibling gem's style: a `description` sentence, then every
-captured query, with the ones that caused the failure marked `*`. The listing
-comes from one place, `Formatter.list(queries, marked:)`. Each line shows the
-query's binds (when there are any) and its tables, and a `from` line shows its
-`source`.
+A `description` sentence, then every captured query, with the ones behind the
+failure marked `*`. The listing comes from `Formatter.list(queries, marked:)`:
+each line shows the binds, the tables, and a `from` line with the `source`.
+With several targets or `only_query`, a per-target summary comes first:
 
 ```
-expected block not to query "payments", but 1 of 3 queries did
-  - SELECT "users".* FROM "users" WHERE "users"."id" = ? LIMIT ?  [1, 1]  (users)
-      from app/controllers/checkout_controller.rb:12
-  * SELECT "payments".* FROM "payments" WHERE "payments"."user_id" = ?  [1]  (payments)
-      from app/services/charge.rb:40
-  - INSERT INTO "orders" ("user_id") VALUES (?)  [1]  (orders)
-      from app/services/checkout.rb:18
-```
-
-With a hash or `only_query`, a per-table summary comes before the listing:
-
-```
-expected block to only query "users" 1 time and "orders" 2 times
+expected block to only query "users" exactly 1 time and "orders" exactly 2 times
   users: 1 (ok)
-  orders: 3 (expected 2)
+  orders: 3 (expected exactly 2 times)
   payments: 1 (not listed)
   ...listing, with the orders and payments queries marked...
 ```
 
-N+1 groups show their full backtrace, which is short after cleaning:
-
-```
-expected block not to cause N+1 queries, but found 1:
-  3x SELECT "posts".* FROM "posts" WHERE "posts"."user_id" = ?
-      from app/views/users/index.html.erb:5
-           app/controllers/users_controller.rb:8
-```
-
-When the block made no queries, the message ends `..., but no queries were made`.
-Listings aren't truncated: a failure is exactly when you need them.
+N+1 groups show their cleaned backtrace. When the block made no queries, the
+message ends `..., but no queries were made`. Listings aren't truncated: a
+failure is exactly when you need them.
 
 ## Multiple databases
 
-v0.1 captures queries on every connection. `sql.active_record` is global, and
+Queries are captured on every connection: `sql.active_record` is global, and
 materialization covers every pool with a leased connection. There's no
-per-database filter and no connection field. Table names already tell most
-databases apart, and the payload's `connection` (`connection.pool.db_config.name`)
-can become a field later without changing anything else.
-
-## Configuration surface
-
-`RSpec::Query.ignore`. That's all.
+per-database filter. Table names already tell most databases apart, and the
+payload's `connection` can become a field without changing anything else.
 
 ## Tests
 
-- **`spec/sql_spec.rb`** is a pure string corpus with no database. Each case is
-  a SQL string plus the expected `tables`, `operation` and `fingerprint`,
-  written in sqlite (`"x"`, `?`), postgres (`"x"`, `$1`) and mysql
-  (`` `x` ``, `?`) styles. The corpus covers:
-  - joins, subqueries, and comma joins
-  - CTEs, including RECURSIVE and multiple CTEs
-  - schema-qualified names and query-log comments
-  - `EXTRACT(... FROM ...)`, `IS DISTINCT FROM`, and functions in FROM
-  - `INSERT ... ON CONFLICT` and `insert_all` literal VALUES
-  - `UPDATE ... FROM` and `DELETE ... USING`
-- **The core and the matchers are tested on sqlite `:memory:`.**
-  `spec/support/database.rb` defines users, posts, comments, orders and
-  payments with associations. One example group runs inside a transaction, so
-  materialization is exercised.
-- **`spec/adapters_spec.rb`** runs a fixed list of real AR operations through
-  `capture_queries` and asserts their `tables` and `operation`. It always runs
-  on sqlite, and on postgres or mysql when `DATABASE_URL` is set. CI has one job
-  per server with a `postgres` or `mysql` service container (Ruby 3.4, AR 8.1).
-  It earns its place: correct tables on real adapter output is the gem's central
-  claim, and the corpus can only approximate it.
-- **CI matrix:** Ruby 3.2, 3.3, 3.4 and 4.0 on the default Gemfile (AR 8.1),
-  plus `gemfiles/activerecord_7.1.gemfile`, `activerecord_7.2.gemfile` and
-  `activerecord_8.0.gemfile` on Ruby 3.3. AR 7.1's sqlite adapter requires
-  `sqlite3 ~> 1.4` and 8.x requires `>= 2.1`, so move `sqlite3` out of the
-  gemspec's dev dependencies and into each Gemfile. Add `pg` and `mysql2` to a
-  Gemfile group used by the adapter jobs.
+- **`spec/sql_spec.rb`** is a string corpus with no database: SQL in sqlite,
+  postgres and mysql styles, with the expected `tables`, `write_tables`,
+  `operation` and `fingerprint`.
+- **Core and matchers** run on sqlite `:memory:` (`spec/support/database.rb`),
+  with one group inside a transaction to exercise materialization.
+- **`spec/capybara_spec.rb`** stands in for Capybara's include order in feature
+  and system groups.
+- **`spec/adapters_spec.rb`** runs real AR operations through `capture_queries`
+  on sqlite, and on postgres or mysql when `DATABASE_URL` is set. It earns its
+  place: correct tables on real adapter output is the gem's central claim.
+- **CI** runs Ruby 3.2 through 4.0 on AR 8.1, the `gemfiles/` for AR 7.1, 7.2
+  and 8.0, and one job each for postgres and mysql.
 
 ## File layout
 
 ```
 lib/rspec-query.rb                  require "rspec/query"
-lib/rspec/query.rb                  requires; RSpec::Query.ignore, .capture, .table_name(target)
-lib/rspec/query/version.rb
-lib/rspec/query/sql.rb              SQL.tables / .operation / .fingerprint
+lib/rspec/query.rb                  requires; ignore, capture, table_name, same_table?; ignore reset hook
+lib/rspec/query/sql.rb              SQL.tables / write_tables / operation / fingerprint / strip_comments
 lib/rspec/query/query.rb            Query (Data.define), from_payload
 lib/rspec/query/queries.rb          Queries collection, n_plus_ones
-lib/rspec/query/capture.rb          subscription, ignore filter, cleaner, materialize
+lib/rspec/query/capture.rb          subscription, ignore filter, cleaner, batches, materialize
 lib/rspec/query/formatter.rb        failure listing
 lib/rspec/query/query_matcher.rb    query / make_queries / only_query / write_to_database
 lib/rspec/query/n_plus_one_matcher.rb
-lib/rspec/query/matchers.rb         RSpec::Matchers DSL methods + capture_queries
+lib/rspec/query/matchers.rb         RSpec::Matchers DSL methods, capture_queries, CapybaraQuery
 ```
 
-There are two matcher classes and no base class. All they share is the block
-protocol plus `RSpec::Query.capture`, a few lines each, which is cheaper
-duplicated than abstracted. `QueryMatcher` holds the target grammar, the
-counts, exclusivity (`only_query`) and the operation filter. That's the
-essential complexity of the gem's surface, kept in one file.
-
-## Build lanes
-
-**The seam** is the `Query` fields, the `Queries` methods,
-`RSpec::Query.table_name(target)` and the three `SQL` signatures. Two small
-bootstrap commits land first, so every lane codes against real constants:
-
-1. Lane A lands `sql.rb` with naive bodies: `tables` scans
-   `FROM|JOIN|INTO|UPDATE "(\w+)"`, `operation` is the first word, and
-   `fingerprint` squishes whitespace.
-2. Lane B lands `query.rb`, `queries.rb` and `table_name` with their fields and
-   methods, plus `spec/support/database.rb`.
-
-**Lane A: SQL analysis.** Owns `lib/rspec/query/sql.rb`, `spec/sql_spec.rb`
-and `spec/adapters_spec.rb`. It's pure Ruby with no AR. Once Lane B's capture
-lands, Lane A finishes with the adapter spec and the Gemfile group for the
-pg/mysql CI jobs.
-
-**Lane B: capture and data.** Owns `lib/rspec/query.rb`, `query.rb`,
-`queries.rb` (including `n_plus_ones`), `capture.rb`,
-`spec/support/database.rb`, `spec/capture_spec.rb` and `spec/queries_spec.rb`.
-It also owns the changes to the gemspec, the Gemfile, `gemfiles/` and
-`.github/workflows/ruby.yml`.
-
-**Lane C: matchers and output.** Owns `formatter.rb`, `query_matcher.rb`,
-`n_plus_one_matcher.rb`, `matchers.rb`, `spec/query_matcher_spec.rb` and
-`spec/n_plus_one_matcher_spec.rb`. It codes against `RSpec::Query.capture` and
-`Queries`. Until capture lands, it can unit-test the matchers by stubbing
-`RSpec::Query.capture` to return a hand-built `Queries`.
-
-**Integration.** Lanes A and B are independent once the bootstrap commits land.
-Lane C's end-to-end specs need Lane B. `n_plus_ones` is only correct with Lane
-A's real fingerprint, so Lane B's specs for it should use SQL that differs only
-in bind values, which the naive fingerprint already handles.
+Two matcher classes and no base class. They share the block protocol and a few
+`QueryMatcher` class methods (`key`, `hit?`, `require_block!`), which is cheaper
+than an abstraction. `QueryMatcher` holds the target grammar, counts,
+exclusivity and the write scope: the gem's essential surface, in one file.
