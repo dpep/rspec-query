@@ -6,20 +6,19 @@ module RSpec
 
       def initialize
         @targets = []
+        @excepts = []
         @pattern = nil
       end
 
       # Only groups whose queries touch any of these tables or models, or match any of these patterns.
       def on(*targets)
-        raise ArgumentError, "on needs at least one table, model or pattern" if targets.empty?
+        @targets = keys("on", @targets, targets)
+        self
+      end
 
-        keys = targets.map { |target| QueryMatcher.key(target) }
-        if @targets.any?
-          raise ArgumentError, "on takes every target in one call: " \
-                               "`on(#{(@targets + keys).map { |key| QueryMatcher.literal(key) }.join(", ")})`"
-        end
-
-        @targets = keys
+      # Leaves out the groups `on` would keep for these targets.
+      def except(*targets)
+        @excepts = keys("except", @excepts, targets)
         self
       end
 
@@ -48,6 +47,7 @@ module RSpec
       def description
         desc = "cause N+1 queries"
         desc += " on #{Formatter.sentence(@targets.map(&:inspect), "or")}" if @targets.any?
+        desc += " except on #{Formatter.sentence(@excepts.map(&:inspect), "or")}" if @excepts.any?
         desc += " matching #{@pattern.inspect}" if @pattern
         desc
       end
@@ -73,11 +73,28 @@ module RSpec
         @groups.any?
       end
 
+      def keys(name, existing, targets)
+        raise ArgumentError, "#{name} needs at least one table, model or pattern" if targets.empty?
+
+        keys = targets.map { |target| QueryMatcher.key(target) }
+        if existing.any?
+          raise ArgumentError, "#{name} takes every target in one call: " \
+                               "`#{name}(#{(existing + keys).map { |key| QueryMatcher.literal(key) }.join(", ")})`"
+        end
+
+        keys
+      end
+
       def wanted?(group)
-        return false if @targets.any? && group.none? { |query| @targets.any? { |key| QueryMatcher.hit?(query, key) } }
+        return false if @targets.any? && !on?(group, @targets)
+        return false if @excepts.any? && on?(group, @excepts)
         return false if @pattern && group.matching(@pattern).empty?
 
         true
+      end
+
+      def on?(group, keys)
+        group.any? { |query| keys.any? { |key| QueryMatcher.hit?(query, key) } }
       end
 
       # The listing shows repeats; say why they didn't count. With no N+1, any
