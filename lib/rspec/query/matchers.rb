@@ -9,6 +9,7 @@ module RSpec
     #
     #   expect { cache.fetch(:user) }.not_to query
     #   expect { User.first }.to query.once
+    #   expect { report }.to query.between(2..3).times
     #   expect { checkout }.to query(:users, Order)       # each of these, at least once
     #   expect { checkout }.not_to query(:payments, :refunds)  # none of these
     #   expect { checkout }.to query(users: 1, Order => 2..)
@@ -42,6 +43,7 @@ module RSpec
     #
     #   expect { get :index }.not_to cause_n_plus_one
     #   expect { get :index }.not_to cause_n_plus_one.on(Post).matching(/user_id/)
+    #   expect { get :index }.not_to cause_n_plus_one.except(:comments)  # a known N+1
     def cause_n_plus_one(*targets)
       if targets.any?
         on = targets.map { |target| RSpec::Query::QueryMatcher.literal(RSpec::Query::QueryMatcher.key(target)) }.join(", ")

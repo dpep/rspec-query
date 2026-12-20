@@ -98,12 +98,12 @@ module RSpec
       end
 
       # The listing shows repeats; say why they didn't count. With no N+1, any
-      # repeat came from different call stacks.
+      # repeat came from a different call stack, database or executor run.
       def no_repeats
         repeated = @queries.reads.group_by(&:fingerprint).values.select { |group| group.size > 1 }
         return "no query repeated" if repeated.empty?
 
-        "#{repeated.sum(&:size)} identical queries came from different call stacks"
+        "#{repeated.sum(&:size)} identical queries came from different call stacks, databases or requests"
       end
 
       def groups(groups)

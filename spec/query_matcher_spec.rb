@@ -565,6 +565,7 @@ RSpec.describe RSpec::Query::QueryMatcher do
       expect { query.between(2..) }.to raise_error(ArgumentError, /got 2../)
       expect { query.between(2) }.to raise_error(ArgumentError, /got 2/)
       expect { query.exactly("2") }.to raise_error(ArgumentError, /non-negative Integer, got "2"/)
+      expect { query.exactly(2..3) }.to raise_error(ArgumentError, "count must be a non-negative Integer, got 2..3; for a range, use `between(2..3)`")
       expect { query.at_least(-1) }.to raise_error(ArgumentError, /non-negative Integer/)
       expect { query(users: "1") }.to raise_error(ArgumentError, /count for :users .* got "1"/)
       expect { query(users: 1.5..) }.to raise_error(ArgumentError, /count for :users/)
