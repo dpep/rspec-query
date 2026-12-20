@@ -2,6 +2,9 @@
 
 [README](../README.md) · [query](query.md) · [cause_n_plus_one](n-plus-one.md) · [capture_queries](capture-queries.md) · [comparison](comparison.md)
 
+`query`, `only_query` and `write_to_database` share one grammar for targets and
+counts. Learn it on `query`; the other two sections cover only what differs.
+
 ## query
 
 ```ruby
@@ -27,19 +30,17 @@ expect { checkout }.not_to query(:posts, :comments)
 ```
 
 A query touches every table it names, so `Order.joins(:user)` counts for both
-`orders` and `users`. Tables are read from the SQL with a tokenizer, not a full
-parser. It reads what ActiveRecord generates on sqlite, postgres and mysql
-(joins, subqueries, CTEs, schema-qualified names), and hand-written SQL is best
-effort. The failure listing shows each query's tables, so a misread is easy to
-spot.
+`orders` and `users`. A tokenizer reads the tables from anything ActiveRecord
+generates on sqlite, postgres and mysql; hand-written SQL is best effort. Every
+failure lists each query's tables, so a misread is easy to spot.
+[DESIGN.md](../DESIGN.md#sql-analysis-a-tokenizer-not-pg_query) has the details.
 
-Table names match when they're equal, or when one is schema-qualified and its
-last part is the other: `query(:users)` matches `public.users`. Two different
-schemas never match.
+A bare name matches any schema's table: `query(:users)` matches `public.users`,
+and the reverse. Two different schemas never match.
 
-A model target must have its own table. An abstract class, or an STI subclass
-sharing its parent's table, raises: their queries can't be told apart, so
-target the table or the STI base class.
+A model target needs its own table. An abstract class raises, and so does an
+STI subclass, whose queries look the same as its parent's. Target the table or
+the STI base class instead.
 
 
 ## Counts
@@ -52,9 +53,9 @@ expect { checkout }.to query.at_most(4).times
 expect { dashboard }.to query(:orders).at_least(1).times
 ```
 
-A count chain takes one target, or none to count every query. Use one count
-chain per matcher. For several targets, or for a range, put the counts in a
-hash. A count is an Integer or a Range:
+A count chain takes one target, or none to count every query, and a matcher
+takes one chain. For several targets or a range, use a hash of Integers or
+Ranges:
 
 ```ruby
 expect { checkout }.to query(users: 1, Order => 2)
@@ -134,8 +135,7 @@ expect(capture_queries { checkout }.writes.tables).to contain_exactly("orders", 
 ## Narrowing with matching
 
 `.matching` keeps only the queries whose SQL matches, then applies the targets
-and counts to what's left. That covers the compound case, "queries `orders`
-*with* this SQL":
+and counts to what's left. Use it for "queries `orders` *with* this SQL":
 
 ```ruby
 expect { dashboard }.to query(:orders).matching(/status/).once
@@ -143,11 +143,12 @@ expect { checkout }.to write_to_database(:orders).matching(/UPDATE/).once
 expect { checkout }.not_to query.matching("DELETE")
 ```
 
-A String means different things in different places. As a target it's a table
-name; in `.matching` it matches as a substring of the SQL.
+A String is a table name as a target, and a substring of the SQL in
+`.matching`.
 
-A `Regexp` target is different from `.matching`: it's one more thing that must
-be queried, and a different query than the tables' can satisfy it.
+A `Regexp` target is one more thing some query must hit, so different queries
+can meet the table and the pattern. `.matching` narrows first, so one query
+must do both:
 
 ```ruby
 # some query touches orders, and some query counts something
@@ -157,17 +158,16 @@ expect { dashboard }.to query(:orders, /COUNT\(/)
 expect { dashboard }.not_to query(:orders).matching(/COUNT\(/)
 ```
 
-Patterns, in targets and in `.matching`, skip SQL comments, so query-log tags
-(`/*controller:posts*/`) can't satisfy them. `.matching` takes one pattern.
-`only_query` doesn't take `.matching`; list a `Regexp` target to allow those
-queries instead.
+Patterns skip SQL comments, so a query-log tag (`/*controller:posts*/`) can't
+satisfy one. `.matching` takes one pattern. `only_query` doesn't take
+`.matching`; a `Regexp` target allows those queries instead.
 
 
 ## make_queries
 
-`make_queries` is `query` under another name, for example groups that define
-their own `query`. It takes the same targets, counts and chains, and its
-argument errors say `make_queries`.
+`make_queries` is `query` under another name, for groups that define their own
+`query`. It takes the same targets, counts and chains, and its argument errors
+say `make_queries`.
 
 ```ruby
 RSpec.describe SearchQuery do
@@ -180,12 +180,11 @@ end
 ```
 
 A `let(:query)`, `subject(:query)`, `def query` or an included helper named
-`query` shadows the matcher. You'll see
+`query` shadows the matcher. The call fails with
 `wrong number of arguments (given 1, expected 0)`, or, with no arguments, an
-error that starts "You must pass an argument rather than a block". Switch to
-`make_queries` in that group.
+error that starts "You must pass an argument rather than a block".
 
-Capybara defines `query` too. Wherever `query` would otherwise be Capybara's,
-in feature and system specs or any group that includes `Capybara::DSL`, it's
-the matcher. Your own `query` still wins.
+Capybara defines `query` too, but in feature and system specs, and any group
+that includes `Capybara::DSL`, `query` is the matcher. Your own `query` still
+wins.
 
