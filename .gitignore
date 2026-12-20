@@ -3,3 +3,6 @@ coverage
 .ruby-version
 .claude/worktrees
 research
+
+# per-gemfile lockfiles for the CI activerecord matrix
+/gemfiles/*.lock
