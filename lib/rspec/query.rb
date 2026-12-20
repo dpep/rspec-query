@@ -39,6 +39,12 @@ module RSpec
         table = model.table_name
         raise ArgumentError, "#{model} has no table; target a model with a table, or a table name" if table.to_s.empty?
 
+        # the STI type is a bind, so a query on Car looks like a query on Truck
+        if model.base_class != model && model.base_class.table_name == table
+          raise ArgumentError, "#{model} shares the #{table.inspect} table with the rest of its STI hierarchy, " \
+                               "so its queries can't be told apart; target #{table.to_sym.inspect} instead"
+        end
+
         table
       end
     end

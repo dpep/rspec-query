@@ -14,6 +14,19 @@ RSpec.describe RSpec::Query do
       expect { described_class.table_name("") }.to raise_error(ArgumentError, 'expected a table name or ActiveRecord model, got ""')
     end
 
+    it "takes an STI base class as its table" do
+      expect(described_class.table_name(Vehicle)).to eq "vehicles"
+      expect { Truck.count }.to query(Vehicle)
+    end
+
+    it "refuses an STI subclass, whose queries can't be told from its siblings'" do
+      expect { described_class.table_name(Car) }.to raise_error(
+        ArgumentError, 'Car shares the "vehicles" table with the rest of its STI hierarchy, ' \
+                       "so its queries can't be told apart; target :vehicles instead",
+      )
+      expect { expect { Truck.count }.to query(Car) }.to raise_error(ArgumentError, /Car shares/)
+    end
+
     it "rejects anything else" do
       expect { described_class.table_name(1) }.to raise_error(ArgumentError, /got 1/)
       expect { described_class.table_name(String) }.to raise_error(ArgumentError, /got String/)

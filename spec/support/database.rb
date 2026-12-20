@@ -27,6 +27,10 @@ ActiveRecord::Schema.define do
     t.integer :total, default: 0
   end
 
+  create_table :vehicles, force: true do |t|
+    t.string :type
+  end
+
   create_table :payments, force: true do |t|
     t.references :order
     t.integer :amount, default: 0
@@ -60,4 +64,13 @@ end
 
 class ApplicationRecord < ActiveRecord::Base
   self.abstract_class = true
+end
+
+class Vehicle < ApplicationRecord
+end
+
+class Car < Vehicle
+end
+
+class Truck < Vehicle
 end
