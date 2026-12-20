@@ -155,6 +155,17 @@ RSpec.describe RSpec::Query::NPlusOneMatcher do
       }.to fail_including("but found 1:", "2x ", 'FROM "posts"')
     end
 
+    it "catches a batch loop run once per record, as its first page repeats" do
+      User.find_each { |user| user.posts.create!(title: "t2") }
+      users = User.order(:id).to_a
+
+      expect { users.each { |user| user.posts.find_each(batch_size: 1, &:title) } }.to cause_n_plus_one
+      expect { users.each { |user| user.posts.in_batches(of: 1).each_record(&:title) } }.to cause_n_plus_one
+      expect {
+        expect { users.each { |user| user.posts.find_each(&:title) } }.not_to cause_n_plus_one
+      }.to fail_including("but found 1:", "2x ", 'FROM "posts"')
+    end
+
     it "passes once the association is preloaded" do
       expect { User.includes(:posts).each { |user| user.posts.to_a } }.not_to cause_n_plus_one
     end
