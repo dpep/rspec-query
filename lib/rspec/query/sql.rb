@@ -94,25 +94,71 @@ module RSpec
         out.each_with_index.map { |(text, space), i| i > 0 && space ? " #{text}" : text }.join
       end
 
-      def tokenize(sql)
+      # The SQL with comments removed and string literals left as they are.
+      def strip_comments(sql)
+        sql = normalize(sql)
+        comments = []
+        tokenize(sql, comments:)
+        return sql if comments.empty?
+
+        out = +""
+        pos = 0
+        comments.each do |from, to|
+          out << sql.byteslice(pos, from - pos)
+          pos = to
+          # one gap where the comment was: keep words apart, don't double spaces
+          if sql.byteslice(pos, 1).match?(/\A\s/)
+            out.sub!(/[ \t]+\z/, "")
+          elsif !out.match?(/\s\z/)
+            out << " "
+          end
+        end
+        (out << sql.byteslice(pos..)).strip
+      end
+
+      def normalize(sql)
         sql = sql.to_s
         sql = sql.dup.force_encoding(Encoding::UTF_8) unless sql.encoding == Encoding::UTF_8
-        sql = sql.scrub unless sql.valid_encoding?
+        sql.valid_encoding? ? sql : sql.scrub
+      end
+      private_class_method :normalize
+
+      # comments: when given, collects the [start, end] byte range of each comment
+      def tokenize(sql, comments: nil)
+        sql = normalize(sql)
 
         # AR's mysql adapters quote identifiers with backticks and escape
         # strings with backslashes; postgres and sqlite do neither.
         backslashes = sql.include?("`")
+        # Postgres nests block comments, sqlite and mysql don't. An inner /*
+        # nests only while nesting closes; once it hasn't, the first */ ends
+        # every comment.
+        nesting = true
         s = StringScanner.new(sql)
         tokens = []
         space = false
 
         until s.eos?
-          if s.skip(%r{\s+|/\*.*?(?:\*/|\z)|--[^\n]*}m)
-            space = true
-            next
-          end
+          next space = true if s.skip(/\s+/)
 
           start = s.pos
+          if s.skip(%r{--[^\n]*})
+            comments&.push([start, s.pos])
+            next space = true
+          end
+
+          if s.skip(%r{/\*})
+            depth = 1
+            depth += s.matched == "/*" ? 1 : -1 while nesting && depth.positive? && s.skip_until(%r{/\*|\*/})
+            unless nesting && depth.zero?
+              nesting = false
+              s.pos = start + 2
+              s.skip_until(%r{\*/}) || s.terminate
+            end
+            comments&.push([start, s.pos])
+            next space = true
+          end
+
           type, value =
             if (prefix = s.scan(/[EeNnXxBb]?'/))
               escapes = backslashes || prefix.start_with?("E", "e")

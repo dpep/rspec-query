@@ -99,6 +99,10 @@ RSpec.describe RSpec::Query::SQL do
     ["/*application:App,controller:orders*/ SELECT * FROM users", %w[users], :select],
     ["SELECT * FROM users -- JOIN orders\nWHERE id = 1", %w[users], :select],
     ["SELECT * FROM users /* unterminated FROM orders", %w[users], :select],
+    # postgres nests block comments; sqlite and mysql end them at the first */
+    ["SELECT /* a /* b */ FROM orders */ * FROM users", %w[users], :select],
+    ["SELECT /* a /* b */ * FROM users JOIN orders ON 1 = 1", %w[users orders], :select],
+    ["/* x /* y */ SELECT * FROM users /* z */ JOIN orders ON 1 = 1", %w[users orders], :select],
   ]
 
   corpus "string literals", [
@@ -261,6 +265,31 @@ RSpec.describe RSpec::Query::SQL do
     end
   end
 
+  describe "strip_comments" do
+    def strip(sql) = described_class.strip_comments(sql)
+
+    it "removes block comments, line comments and query-log tags" do
+      expect(strip('/*controller:api_posts*/ SELECT "users".* FROM "users" /*line:12*/')).to eq 'SELECT "users".* FROM "users"'
+      expect(strip("SELECT * FROM users -- JOIN posts\nWHERE id = 1")).to eq "SELECT * FROM users\nWHERE id = 1"
+      expect(strip("SELECT * FROM users/**/JOIN/**/orders ON 1 = 1")).to eq "SELECT * FROM users JOIN orders ON 1 = 1"
+    end
+
+    it "nests block comments when the nesting closes" do
+      expect(strip("SELECT /* a /* b */ FROM posts */ * FROM users")).to eq "SELECT * FROM users"
+      expect(strip("SELECT /* a /* b */ * FROM users")).to eq "SELECT * FROM users"
+    end
+
+    it "leaves string literals and quoted names intact" do
+      sql = %q(SELECT '/* posts */', "a--b" FROM users WHERE name = '-- x' AND path = E'\\\\' /* tag */)
+      expect(strip(sql)).to eq %q(SELECT '/* posts */', "a--b" FROM users WHERE name = '-- x' AND path = E'\\\\')
+    end
+
+    it "returns SQL without comments unchanged" do
+      sql = "SELECT *\n  FROM users"
+      expect(strip(sql)).to eq sql
+    end
+  end
+
   describe "totality" do
     it "never raises" do
       random = Random.new(42)
@@ -272,6 +301,7 @@ RSpec.describe RSpec::Query::SQL do
         expect { described_class.tables(sql) }.not_to raise_error, sql
         expect { described_class.operation(sql) }.not_to raise_error, sql
         expect { described_class.fingerprint(sql) }.not_to raise_error, sql
+        expect { described_class.strip_comments(sql) }.not_to raise_error, sql
       end
     end
 
