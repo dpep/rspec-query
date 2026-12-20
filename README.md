@@ -370,7 +370,8 @@ RSpec::Query.ignore.delete(:cached)
 
 A change lasts for the scope that made it: an example (or `before(:each)`), a
 group and its nested groups (`before(:context)`), or the whole suite (load time,
-such as `spec_helper.rb`, or `before(:suite)`).
+such as `spec_helper.rb`, or `before(:suite)`). A change written in a `describe`
+body outside any hook runs at load time, so it lasts the whole suite.
 
 A `load_async` query that runs on a background executor counts in the block
 that uses its result, not the one that started it. Rails' own query
