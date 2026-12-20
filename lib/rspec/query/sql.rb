@@ -137,7 +137,7 @@ module RSpec
               [:punct]
             end
 
-          raw = sql[start...s.pos]
+          raw = sql.byteslice(start, s.pos - start)
           tokens << Token.new(type, value || raw, raw, space)
           space = false
         end

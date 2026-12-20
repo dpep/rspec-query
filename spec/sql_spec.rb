@@ -109,6 +109,8 @@ RSpec.describe RSpec::Query::SQL do
     ["SELECT * FROM users WHERE name = E'it\\'s FROM orders' AND id IN (SELECT user_id FROM payments)", %w[users payments], :select],
     ["SELECT * FROM `users` WHERE name = 'it\\'s FROM orders' AND id IN (SELECT user_id FROM payments)", %w[users payments], :select],
     ["SELECT * FROM users WHERE path = 'C:\\' AND id IN (SELECT user_id FROM payments)", %w[users payments], :select],
+    ["SELECT * FROM users WHERE name = 'café' AND id IN (SELECT user_id FROM payments)", %w[users payments], :select],
+    ['SELECT "é", x FROM "naïve" JOIN orders ON true', %w[naïve orders], :select],
   ]
 
   corpus "FROM that isn't a table (hand-written)", [
@@ -243,6 +245,10 @@ RSpec.describe RSpec::Query::SQL do
       expect(fingerprint('/*app:x*/ SELECT "users".* FROM "users" /*line:12*/'))
         .to eq fingerprint('SELECT "users".* FROM "users" /*line:99*/')
       expect(fingerprint('SELECT "users".* FROM "users" /*line:12*/')).to eq 'SELECT "users".* FROM "users"'
+    end
+
+    it "keeps text after multibyte characters" do
+      expect(fingerprint("SELECT 'é' FROM users JOIN orders USING (id)")).to eq "SELECT ? FROM users JOIN orders USING (id)"
     end
 
     it "squishes whitespace" do
