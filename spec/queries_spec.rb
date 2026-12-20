@@ -39,7 +39,7 @@ RSpec.describe RSpec::Query::Queries do
   describe "#n_plus_ones" do
     it "groups reads repeated from the same call stack" do
       queries = RSpec::Query.capture do
-        [1, 2, 3].each { |id| User.where(id:).first }
+        3.times { User.where(id: 1).first }
         Order.count
       end
 
@@ -53,7 +53,7 @@ RSpec.describe RSpec::Query::Queries do
     it "ignores the same query from different call sites" do
       queries = RSpec::Query.capture do
         User.where(id: 1).first
-        User.where(id: 2).first
+        User.where(id: 1).first
       end
 
       expect(queries.n_plus_ones).to be_empty

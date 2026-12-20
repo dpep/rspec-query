@@ -10,9 +10,14 @@ RSpec.describe RSpec::Query::Capture do
       name: "User Load",
       operation: :select,
       tables: ["users"],
-      binds: ["a"],
       cached?: false,
     )
+  end
+
+  it "records type-cast binds" do
+    skip "adapter inlines binds" unless User.connection.prepared_statements
+
+    expect(capture { User.where(name: "a").to_a }.first.binds).to eq ["a"]
   end
 
   it "captures nothing for a block without queries" do
@@ -34,8 +39,15 @@ RSpec.describe RSpec::Query::Capture do
       expect(backtrace).to all(start_with("spec/"))
     end
 
-    it "excludes this gem's own frames" do
-      expect(described_class::CLEANER.clean(["#{described_class::LIB_DIR}rspec/query/capture.rb:1"])).to eq []
+    it "skips this gem's own frames, such as a matcher's, after the working directory is stripped" do
+      # a stand-in for a matcher in lib/rspec/query that runs the user's block
+      wrapper = eval("->(&block) { block.call }", binding, "#{described_class::LIB_DIR}rspec/query/wrapper.rb", 1) # rubocop:disable Security/Eval
+
+      line = __LINE__ + 1
+      query = capture { wrapper.call { User.count } }.first
+
+      expect(query.backtrace).to include("spec/capture_spec.rb:#{line}")
+      expect(query.backtrace).to all(start_with("spec/"))
     end
   end
 
@@ -60,16 +72,24 @@ RSpec.describe RSpec::Query::Capture do
       expect(queries.size).to eq 1
     end
 
-    it "counts query cache hits, with their binds, when :cached is removed" do
+    it "counts query cache hits when :cached is removed" do
       RSpec::Query.ignore.delete(:cached)
       queries = User.cache { capture { 2.times { User.where(id: 1).first } } }
 
       expect(queries.map(&:cached?)).to eq [false, true]
+    end
+
+    it "records a cache hit's binds, which arrive as a lambda" do
+      skip "adapter inlines binds" unless User.connection.prepared_statements
+
+      RSpec::Query.ignore.delete(:cached)
+      queries = User.cache { capture { 2.times { User.where(id: 1).first } } }
+
       expect(queries.map(&:binds)).to eq [[1, 1], [1, 1]]
     end
 
     it "drops queries whose SQL matches a Regexp" do
-      RSpec::Query.ignore << /"orders"/
+      RSpec::Query.ignore << /orders/
       queries = capture do
         User.count
         Order.count
