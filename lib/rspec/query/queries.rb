@@ -12,7 +12,21 @@ module RSpec
       def size = @queries.size
       def empty? = @queries.empty?
       def [](index) = @queries[index]
+      def last(...) = @queries.last(...)
       def to_a = @queries
+
+      def select(&block)
+        return enum_for(:select) unless block
+
+        Queries.new(@queries.select(&block))
+      end
+      alias_method :filter, :select
+
+      def reject(&block)
+        return enum_for(:reject) unless block
+
+        Queries.new(@queries.reject(&block))
+      end
 
       def tables = @queries.flat_map(&:tables).uniq
       def reads = Queries.new(@queries.select(&:read?))

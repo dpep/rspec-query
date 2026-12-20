@@ -24,6 +24,17 @@ RSpec.describe RSpec::Query::Queries do
     expect(queries.touching("public.users").to_a).to eq [qualified, select_orders]
   end
 
+  it "narrows with select, filter and reject, which chain" do
+    expect(queries.select(&:read?).touching(:orders).to_a).to eq [select_orders]
+    expect(queries.filter(&:write?)).to be_a(described_class)
+    expect(queries.reject(&:read?).to_a).to eq [insert_order]
+  end
+
+  it "has a last" do
+    expect(queries.last).to eq insert_order
+    expect(queries.last(2)).to eq [select_orders, insert_order]
+  end
+
   describe "#matching" do
     it "narrows by a Regexp on the SQL" do
       expect(queries.matching(/\AINSERT/).to_a).to eq [insert_order]
