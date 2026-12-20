@@ -32,18 +32,18 @@ module RSpec
       end
 
       def matches?(block)
-        @queries = RSpec::Query.capture(&block)
-        @all_groups = @queries.n_plus_ones
-        @groups = @all_groups.select { |group| wanted?(group) }
-        @groups.any?
+        QueryMatcher.require_block!(block, "cause_n_plus_one", "to cause_n_plus_one")
+        find_groups(block)
       end
 
       def does_not_match?(block)
-        !matches?(block)
+        QueryMatcher.require_block!(block, "cause_n_plus_one", "not_to cause_n_plus_one")
+        !find_groups(block)
       end
 
       def supports_block_expectations? = true
-      def supports_value_expectations? = false
+      # true, so require_block! refuses a value instead of RSpec's deprecation warning
+      def supports_value_expectations? = true
 
       def description
         desc = "cause N+1 queries"
@@ -65,6 +65,13 @@ module RSpec
       end
 
       private
+
+      def find_groups(block)
+        @queries = RSpec::Query.capture(&block)
+        @all_groups = @queries.n_plus_ones
+        @groups = @all_groups.select { |group| wanted?(group) }
+        @groups.any?
+      end
 
       def wanted?(group)
         return false if @targets.any? && group.none? { |query| @targets.any? { |key| QueryMatcher.hit?(query, key) } }

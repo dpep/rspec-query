@@ -105,6 +105,12 @@ RSpec.describe RSpec::Query::NPlusOneMatcher do
       )
     end
 
+    it "refuses a value, asking for a block" do
+      expect { expect(User).not_to cause_n_plus_one }.to raise_error(
+        ArgumentError, "cause_n_plus_one needs a block: `expect { ... }.not_to cause_n_plus_one`",
+      )
+    end
+
     it "rejects an empty or invalid narrowing" do
       expect { cause_n_plus_one.on }.to raise_error(ArgumentError, /at least one table, model or pattern/)
       expect { cause_n_plus_one.on(1) }.to raise_error(ArgumentError, /got 1/)

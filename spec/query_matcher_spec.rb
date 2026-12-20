@@ -474,6 +474,13 @@ RSpec.describe RSpec::Query::QueryMatcher do
       end
     end
 
+    it "refuses a value, asking for a block" do
+      expect { expect(User).to query(:users) }.to raise_error(
+        ArgumentError, "query needs a block: `expect { ... }.to query(...)`",
+      )
+      expect { expect(1).not_to write_to_database }.to raise_error(ArgumentError, /write_to_database needs a block/)
+    end
+
     it "rejects bad counts" do
       expect { query.exactly("2") }.to raise_error(ArgumentError, /non-negative Integer, got "2"/)
       expect { query.at_least(-1) }.to raise_error(ArgumentError, /non-negative Integer/)

@@ -21,6 +21,12 @@ module RSpec
         key.is_a?(Regexp) ? key.inspect : key.to_sym.inspect
       end
 
+      def self.require_block!(block, name, usage)
+        return if block.is_a?(Proc)
+
+        raise ArgumentError, "#{name} needs a block: `expect { ... }.#{usage}`"
+      end
+
       # Each chain is used at most once: a second `matching` would silently replace the first.
       def self.refuse_second_matching!(old, new)
         return unless old
@@ -76,6 +82,7 @@ module RSpec
       # --- matcher protocol ------------------------------------------------
 
       def matches?(block)
+        self.class.require_block!(block, matcher_name, "to #{matcher_name}(...)")
         capture(block)
 
         if @expected.empty?
@@ -91,6 +98,7 @@ module RSpec
       end
 
       def does_not_match?(block)
+        self.class.require_block!(block, matcher_name, "not_to #{matcher_name}(...)")
         refuse_negation!
         capture(block)
 
@@ -99,7 +107,8 @@ module RSpec
       end
 
       def supports_block_expectations? = true
-      def supports_value_expectations? = false
+      # true, so require_block! refuses a value instead of RSpec's deprecation warning
+      def supports_value_expectations? = true
 
       def description
         "#{verb} #{object("and")}#{narrowing}"
