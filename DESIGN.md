@@ -48,6 +48,10 @@ expect { checkout }.to write_to_database(orders: 1, payments: 1)
 expect { get :index }.not_to cause_n_plus_one
 expect { get :index }.not_to cause_n_plus_one.on(:comments).matching(/post_id/)
 
+# snapshot
+expect { checkout }.to match_query_snapshot
+expect { refund }.to match_query_snapshot("refund")
+
 # raw queries
 queries = capture_queries { checkout }
 expect(queries.tables).to contain_exactly("users", "orders")
@@ -146,6 +150,8 @@ hash, it raises and suggests the hash.
 - Abstract-class and STI-subclass targets.
 - `cause_n_plus_one(targets)`; the error points at `.on`.
 - A value instead of a block (`expect(x).to query`).
+- `not_to match_query_snapshot`: a snapshot already fails on any change.
+- Two snapshots that resolve to one file in a run.
 
 Every refusal says what to write instead.
 
@@ -197,6 +203,37 @@ so a known N+1 can be pinned and its fix noticed. When the listing shows repeats
 that didn't count, the message says why, so it doesn't look like a
 contradiction: "N identical queries came from different call stacks, databases or requests".
 
+### `match_query_snapshot(name = nil)`
+
+The safety net under the matchers: they state rules, a snapshot fails on any
+change and says which query changed. It's `capture` plus a file, with no new
+model:
+
+- **The file** is `Query#fingerprint` per line, in order, with the listing's
+  ` @database` suffix in an app with more than one. Values, call sites and
+  binds are left out: they churn without the queries changing. Order is kept:
+  a reordered block is a different block. The queries are those `capture`
+  keeps, so `RSpec::Query.ignore` applies.
+- **The path** is `spec/query_snapshots/<spec path under spec/, minus
+  _spec.rb>/<slug>.txt`, under the project root `Capture` already finds. The
+  slug is the name if given, else the example's full description. One
+  directory, mirroring the spec tree, keeps snapshots out of the spec
+  directories and lets a reviewer see them as a group.
+- **Collisions raise**: each path is claimed by one example per run (a
+  retried example claims again). jest and insta number repeats instead, but a
+  number shifts when calls are reordered, and a name reads better in review.
+- **Writing.** A missing file is written and passes, except when `CI` is set
+  and isn't `0` or `false` (jest's rule); then it fails, so a forgotten commit
+  can't pass. `UPDATE_QUERY_SNAPSHOTS` rewrites any that differ, CI or not. An
+  env var, because RSpec has no hook for a custom CLI flag; scoped to this gem
+  so it doesn't also rewrite another snapshot gem's files.
+- **The failure** is the whole file as a diff (`-` in the file, `+` made now),
+  then the listing with added queries marked. A whole-file diff stays short:
+  a snapshot is one block's queries.
+
+`SQL.fingerprint` is part of the snapshot format: a change to it rewrites
+users' snapshots, so it's a CHANGELOG entry telling them to update.
+
 ### `capture_queries { }`
 
 Returns a `Queries`. It's defined on `RSpec::Matchers` next to the matchers, so
@@ -205,9 +242,9 @@ propagates.
 
 ### Not included, and why
 
-- **Snapshots.** They need a file format, an update flow and cleanup, for output
-  that changes whenever Arel does. `Query#fingerprint` is a plain string, so
-  `capture_queries { }.map(&:fingerprint)` pipes into any snapshot gem.
+- **Deleting stale snapshots.** Nothing knows which examples a partial run
+  skipped, so an orphan can't be told from an unrun snapshot. Delete
+  `spec/query_snapshots/` and rerun the suite instead.
 - **Per-operation chains (`.selects`) and `.on` for `query`.** The target
   argument already says which table, and `capture_queries` covers the long tail.
 - **A `model` field.** Derivable from `name` ("User Load"), and a second
@@ -512,10 +549,11 @@ lib/rspec/query/capture.rb          subscription, ignore filter, cleaner, materi
 lib/rspec/query/formatter.rb        failure listing
 lib/rspec/query/query_matcher.rb    query / make_queries / only_query / write_to_database
 lib/rspec/query/n_plus_one_matcher.rb
+lib/rspec/query/snapshot_matcher.rb match_query_snapshot: file path, claims, diff
 lib/rspec/query/matchers.rb         RSpec::Matchers DSL methods, capture_queries, CapybaraQuery
 ```
 
-Two matcher classes and no base class. They share the block protocol and a few
+Three matcher classes and no base class. They share the block protocol and a few
 `QueryMatcher` class methods (`key`, `hit?`, `require_block!`), which is cheaper
 than an abstraction. `QueryMatcher` holds the target grammar, counts,
 exclusivity and the write scope: the gem's essential surface, in one file.

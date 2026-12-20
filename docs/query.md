@@ -1,6 +1,6 @@
 # query, only_query and write_to_database
 
-[README](../README.md) · [query](query.md) · [cause_n_plus_one](n-plus-one.md) · [capture_queries](capture-queries.md) · [comparison](comparison.md)
+[README](../README.md) · [query](query.md) · [cause_n_plus_one](n-plus-one.md) · [snapshots](snapshots.md) · [capture_queries](capture-queries.md) · [comparison](comparison.md)
 
 `query`, `only_query` and `write_to_database` share one grammar for targets and
 counts. Learn it on `query`; the other two sections cover only what differs.

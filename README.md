@@ -4,7 +4,7 @@ rspec-query
 [![codecov](https://codecov.io/gh/dpep/rspec-query/branch/main/graph/badge.svg)](https://codecov.io/gh/dpep/rspec-query)
 
 
-RSpec matchers for ActiveRecord queries: which tables a block touches, how often, and whether it has an N+1.
+RSpec matchers for ActiveRecord queries: which tables a block touches, how often, whether it has an N+1, and whether its queries changed.
 
 ```ruby
 expect { User.first }.to query(User).once
@@ -165,6 +165,22 @@ An N+1 is the same read, repeated from the same call stack. The
 narrowing with `.on` and `.except`.
 
 
+## match_query_snapshot
+
+Records the block's queries, values stripped, to a file under
+`spec/query_snapshots/` that you commit. Later runs fail with a diff when a query
+is added, removed or changed; rerun with `UPDATE_QUERY_SNAPSHOTS=1` to accept
+the change, and it shows up in code review.
+
+```ruby
+expect { checkout }.to match_query_snapshot
+```
+
+Matchers state the rules you care about; a snapshot is the safety net under
+them. The [snapshot guide](docs/snapshots.md) covers the file, naming, CI and
+what's recorded.
+
+
 ## capture_queries
 
 For assertions the matchers don't cover, `capture_queries` runs a block and
@@ -254,6 +270,7 @@ A change lasts as long as the scope that made it:
 
 - [query, only_query and write_to_database](docs/query.md): targets, counts and what counts, `.matching`, `make_queries`
 - [cause_n_plus_one](docs/n-plus-one.md): what counts as an N+1, narrowing, and threads, requests and jobs
+- [match_query_snapshot](docs/snapshots.md): the snapshot file, updating it, naming, and CI
 - [capture_queries](docs/capture-queries.md): the query collection, for custom assertions
 - [Compared with other libraries](docs/comparison.md), and migrating from them
 - [CHANGELOG](CHANGELOG.md)
