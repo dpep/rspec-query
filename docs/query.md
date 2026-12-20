@@ -46,7 +46,7 @@ In an app with more than one database, a model target matches only queries on
 its own database, in any role or shard. A table name matches any database. So
 when `Audit` and `AnimalAudit` both use an `audits` table in different
 databases, `query(Audit)` ignores `AnimalAudit`'s queries, `query(:audits)`
-matches both, and `query(Audit, AnimalAudit)` lists each.
+matches both, and `query(Audit, AnimalAudit)` needs both.
 
 
 ## Counts
@@ -94,17 +94,18 @@ hits. That includes:
 - setup that runs inside the block, such as a lazy `let`. A count higher than
   you expect usually means this; load setup first, or use `let!`.
 - callbacks, `after_commit` included.
-- jobs that perform inside the block: with the `:inline` adapter, or inside
-  `perform_enqueued_jobs`. A job that's only enqueued runs later, outside it.
+- jobs that perform inside the block, with `perform_now`, the `:inline`
+  adapter, or `perform_enqueued_jobs`. A job that's only enqueued runs later,
+  outside it.
 - queries from other threads, such as a Capybara server's, a `Thread.new` in
   your code, or a job an earlier example left running. The listing marks them
   `(other thread)`.
 
 A `load_async` query that runs in the background counts in the block that uses
-its result, and its call site is the line that uses it. It runs in the
-background only with an async query executor configured and outside a
-`transaction` block. Otherwise it runs, and counts, where `load_async` is
-called.
+its result, as with Rails' own query assertions, and its call site is the line
+that uses it. It runs in the background only with an async query executor
+configured and outside a `transaction` block. Otherwise it runs, and counts,
+where `load_async` is called.
 
 
 ## only_query

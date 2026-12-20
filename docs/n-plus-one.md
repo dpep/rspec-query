@@ -22,7 +22,7 @@ recurses and queries at each level.
 The same lookup on two different lines isn't an N+1. Neither are writes, which
 are often repeated on purpose.
 
-So an N+1 needs at least two rows to show up. With one, nothing repeats, and
+An N+1 needs at least two rows to show up. With one, nothing repeats, and
 `not_to cause_n_plus_one` passes whatever the code does. Seed two or more, and
 if the loop branches, enough for one branch to run twice.
 
@@ -79,7 +79,8 @@ with the `:inline` adapter or inside `perform_enqueued_jobs { }`. So a
 once-per-page query on two page loads isn't an N+1, even from a Capybara server
 thread, while an N+1 inside one page is still caught. Queries outside any run
 group together: a loop in the spec, fan-out over `Thread.new`, or jobs run with
-`perform_now` or flushed by `perform_enqueued_jobs` without a block. The same read on two databases isn't an N+1 either.
+`perform_now` or flushed by `perform_enqueued_jobs` without a block. The same
+read on two databases isn't an N+1 either.
 
 A `load_async` query that runs in the background takes the call site of the
 line that uses its result, so two of them used on one line look like an N+1.

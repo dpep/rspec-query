@@ -58,8 +58,8 @@ end
 ## Good to know
 
 - **Everything inside `expect { }` counts**, including a lazy `let` loading for
-  the first time and your own lookups (`Post.first.id`). A count higher than
-  you expect usually means setup ran inside the block, and it can make
+  the first time and your own lookups (`Post.first.id`). Setup inside the
+  block is the usual cause of a count higher than you expect, and it can make
   `to query(:users)` pass for the wrong reason. Load setup before the block, or
   use `let!`.
 - **So does whatever the block sets off**: callbacks, `after_commit`, jobs that
