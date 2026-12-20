@@ -2,8 +2,8 @@ module RSpec
   module Query
     # One captured query. Patterns match sql_without_comments, so query log tags
     # can't satisfy them.
-    Query = Data.define(:sql, :sql_without_comments, :name, :binds, :cached, :operation, :tables, :write_tables, :fingerprint, :backtrace, :batch) do
-      def self.from_payload(payload, backtrace: [], batch: false)
+    Query = Data.define(:sql, :sql_without_comments, :name, :binds, :cached, :operation, :tables, :write_tables, :fingerprint, :backtrace) do
+      def self.from_payload(payload, backtrace: [])
         sql = payload[:sql]
         binds = payload[:type_casted_binds]
         binds = binds.call if binds.respond_to?(:call)
@@ -19,7 +19,6 @@ module RSpec
           write_tables: SQL.write_tables(sql),
           fingerprint: SQL.fingerprint(sql),
           backtrace:,
-          batch:,
         )
       end
 
@@ -29,9 +28,6 @@ module RSpec
       def write? = write_tables.any?
       def read? = operation == :select && !write?
       def source = backtrace.first
-
-      # Issued by ActiveRecord's batch iteration (find_each, in_batches), not by app code.
-      def batch? = batch
 
       # The backtrace with re-entered lines dropped, so each level of a recursion
       # (and each repeat of a one-line block) shares one call stack.

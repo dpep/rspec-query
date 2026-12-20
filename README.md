@@ -282,17 +282,9 @@ expect { Post.includes(:comments).each { |post| post.comments.count } }.to cause
 expect { Post.includes(:comments).each { |post| post.comments.size } }.not_to cause_n_plus_one
 ```
 
-`find_each` and `in_batches` load a page at a time. A batch's first page counts
-like any other read, so a `find_each` run once per record is an N+1. Only the later
-pages, which pick up where the last one stopped, are exempt:
-
-```ruby
-expect { User.all.each { |user| user.posts.find_each(&:title) } }.to cause_n_plus_one
-expect { User.find_each(batch_size: 1, &:name) }.not_to cause_n_plus_one
-```
-
-A query inside the `find_each` or `in_batches` block is still an N+1. To set
-those aside, narrow with `.on`.
+`find_each` and `in_batches` over at least twice their batch size (1,000 by
+default) repeat the next-page query, so they're flagged too; `.on` and
+`.matching` narrow past it.
 
 `.on` narrows to N+1s that touch the given tables or models or match the given
 patterns. List every target in one call. `.matching` narrows by SQL:

@@ -55,14 +55,9 @@ module RSpec
         ["#<RSpec::Query::Queries size=#{size}>", (Formatter.list(self) unless empty?)].compact.join("\n")
       end
 
-      # One Queries per N+1: reads repeated from one call stack. A batch's first
-      # page is an ordinary load, so a find_each run once per record repeats it;
-      # its later pages, which add a cursor and so fingerprint differently, repeat by design.
+      # One Queries per N+1: identical reads from one call stack, two or more times.
       def n_plus_ones
-        first_pages = reads.select(&:batch?).group_by(&:call_stack).transform_values { |pages| pages.first.fingerprint }
-
-        reads.reject { |q| q.batch? && q.fingerprint != first_pages[q.call_stack] }
-          .group_by { |q| [q.fingerprint, q.call_stack] }
+        reads.group_by { |q| [q.fingerprint, q.call_stack] }
           .values
           .select { |group| group.size > 1 }
           .map { |group| Queries.new(group) }

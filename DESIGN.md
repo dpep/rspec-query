@@ -186,9 +186,7 @@ no twin, since nothing else defines it.
 A verb on the block, like `query`, `raise_error` and `change`. `to` is allowed,
 so a known N+1 can be pinned and its fix noticed. When the listing shows repeats
 that didn't count, the message says why, so it doesn't look like a
-contradiction: "N identical queries came from different call stacks", or "N
-identical queries were later pages of find_each or in_batches, which don't
-count".
+contradiction: "N identical queries came from different call stacks".
 
 ### `capture_queries { }`
 
@@ -228,7 +226,6 @@ propagates.
 | `write_tables` | `SQL.write_tables(sql)`: the tables the statement writes |
 | `fingerprint` | `SQL.fingerprint(sql)`: normalized SQL, readable in failures |
 | `backtrace` | app frames only, cleaned (see Call site) |
-| `batch` | issued by ActiveRecord's batch iteration (see Capture) |
 
 Methods:
 
@@ -236,7 +233,7 @@ Methods:
   `operation` stays the leading statement, for display.
 - `read?` is a `:select` that isn't a write. `:other` (PRAGMA, SET, DDL) is
   neither.
-- `cached?`, `batch?`, `source` (`backtrace.first`).
+- `cached?`, `source` (`backtrace.first`).
 - `call_stack` is `backtrace.uniq`; the N+1 rule groups on it.
 - `touches?(table, writes:)` compares against `tables`, or `write_tables` for
   writes, through `same_table?`.
@@ -272,10 +269,6 @@ tables written. `n_plus_ones` returns an Array of `Queries`, one per N+1 group.
 3. **Record.** The callback runs on the querying thread, so it reads `caller`
    there. It drops ignored payloads before building a `Query`, so noise is never
    parsed.
-
-**Batches.** A query is a batch load when a frame in ActiveRecord's
-`relation/batches` comes before the first app frame. A query in the block that
-`find_each` yields to has an app frame first, so it isn't one.
 
 **`load_async`** results are instrumented through `FutureResult::EventBuffer`
 and flushed on the thread that consumes them. A query counts in the block that
@@ -376,8 +369,9 @@ Every failure lists each query with its tables, so a misread shows up as
 
 ## N+1 rule
 
-`Queries#n_plus_ones` takes the reads, drops a batch's later pages, and groups
-by `[fingerprint, call_stack]`. Every group of 2 or more is an N+1.
+Identical reads from the same call stack, two or more times, are an N+1.
+`Queries#n_plus_ones` groups the reads by `[fingerprint, call_stack]` and keeps
+every group of 2 or more.
 
 - **The whole de-recursed stack, not the first frame.** Every loop iteration has
   the same stack, so the whole stack loses no detections and stops two callers
@@ -385,12 +379,12 @@ by `[fingerprint, call_stack]`. Every group of 2 or more is an N+1.
   (`backtrace.uniq`) puts each level of a recursion on one stack. Prosopite
   keys on the call stack for the same reason.
 - **Reads only.** Writes in a loop are often deliberate.
-- **Only a batch's first page counts.** Per call stack, only batch queries
-  matching the first batch fingerprint count. The first page is an ordinary
-  load, so a `find_each` run once per record repeats it and is an N+1. Later
-  pages add a cursor (`WHERE id > ?`), fingerprint differently, and repeat by
-  design. A query inside the batch's block has an app frame first, so it isn't
-  a batch query and counts as usual; `.on` narrows.
+- **No exemptions.** Batch iteration gets no special case: `find_each` over at
+  least twice its batch size repeats its next-page query (`WHERE id > ?`) and is
+  flagged. That's a loud fail, narrowed with `.on` or `.matching`. An exemption
+  keyed on ActiveRecord's frames can't tell those pages from a per-record load
+  that `&:association` or a `dependent:` callback runs inside the batch, and
+  passes those silently.
 - **Threshold 2, fixed.** Test data is small; no config until someone shows a
   false positive the stack key doesn't prevent.
 - **Queries issued from the example count** (`2.times { User.find(1) }`),
@@ -445,7 +439,7 @@ lib/rspec/query.rb                  requires; ignore, capture, table_name, same_
 lib/rspec/query/sql.rb              SQL.tables / write_tables / operation / fingerprint / strip_comments
 lib/rspec/query/query.rb            Query (Data.define), from_payload
 lib/rspec/query/queries.rb          Queries collection, n_plus_ones
-lib/rspec/query/capture.rb          subscription, ignore filter, cleaner, batches, materialize
+lib/rspec/query/capture.rb          subscription, ignore filter, cleaner, materialize
 lib/rspec/query/formatter.rb        failure listing
 lib/rspec/query/query_matcher.rb    query / make_queries / only_query / write_to_database
 lib/rspec/query/n_plus_one_matcher.rb

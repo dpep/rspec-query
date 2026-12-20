@@ -143,36 +143,45 @@ RSpec.describe RSpec::Query::NPlusOneMatcher do
       }.to fail_including("but found 1:", "2x ", 'FROM "posts"', "n_plus_one_matcher_spec.rb")
     end
 
-    it "doesn't count batch loads as an N+1" do
-      expect { User.find_each(batch_size: 1) { |user| user.name } }.not_to cause_n_plus_one
-      expect { User.in_batches(of: 1).each_record(&:name) }.not_to cause_n_plus_one
-      expect { User.find_in_batches(batch_size: 1).to_a }.not_to cause_n_plus_one
-    end
-
-    it "still catches an N+1 inside a batch loop" do
+    it "catches an N+1 inside a batch loop" do
       expect {
-        expect { User.find_each(batch_size: 1) { |user| user.posts.to_a } }.not_to cause_n_plus_one
+        expect { User.find_each { |user| user.posts.to_a } }.not_to cause_n_plus_one
       }.to fail_including("but found 1:", "2x ", 'FROM "posts"')
     end
 
-    it "catches a batch loop run once per record, as its first page repeats" do
-      User.find_each { |user| user.posts.create!(title: "t2") }
+    it "catches an N+1 that batch iteration calls into for each record" do
+      expect { Post.find_each.map(&:user) }.to cause_n_plus_one.on(:users)
+      expect { Post.find_each(&:user) }.to cause_n_plus_one.on(:users)
+      expect { Post.in_batches.each_record.map(&:user) }.to cause_n_plus_one.on(:users)
+    end
+
+    it "catches an N+1 from a callback run by batch iteration" do
+      user_class = Class.new(ActiveRecord::Base) do
+        self.table_name = "users"
+        def self.name = "User"
+        has_many :posts, foreign_key: :user_id, dependent: :destroy
+      end
+
+      expect { user_class.find_each(&:destroy) }.to cause_n_plus_one.on(:posts)
+    end
+
+    it "catches a batch loop run once per record" do
       users = User.order(:id).to_a
-
-      expect { users.each { |user| user.posts.find_each(batch_size: 1, &:title) } }.to cause_n_plus_one
-      expect { users.each { |user| user.posts.in_batches(of: 1).each_record(&:title) } }.to cause_n_plus_one
-      expect {
-        expect { users.each { |user| user.posts.find_each(&:title) } }.not_to cause_n_plus_one
-      }.to fail_including("but found 1:", "2x ", 'FROM "posts"')
+      expect { users.each { |user| user.posts.find_each(&:title) } }.to cause_n_plus_one
     end
 
-    it "says a batch's later pages don't count" do
+    it "flags a batch loop over twice its batch size, as each later page repeats one query" do
       expect {
-        expect { User.find_each(batch_size: 1, &:name) }.to cause_n_plus_one
-      }.to fail_including(
-        "expected block to cause N+1 queries, but 2 identical queries were later pages of find_each or in_batches, " \
-        "which don't count",
-      )
+        expect { User.find_each(batch_size: 1, &:name) }.not_to cause_n_plus_one
+      }.to fail_including(<<~MSG.chomp)
+        expected block not to cause N+1 queries, but found 1:
+          2x SELECT "users".* FROM "users" WHERE "users"."id" > ? ORDER BY "users"."id" ASC LIMIT ?
+              from spec/n_plus_one_matcher_spec.rb:#{__LINE__ - 4}
+      MSG
+    end
+
+    it "narrows a batch loop's page query away with on" do
+      expect { User.find_each(batch_size: 1, &:name) }.not_to cause_n_plus_one.on(:posts)
     end
 
     it "passes once the association is preloaded" do

@@ -5,7 +5,7 @@
 - `only_query(*targets)`: like `query`, and fails if any query touches an unlisted table. A table-less SELECT is allowed; other table-less statements are unlisted
 - `write_to_database(*targets)`: like `query`, counting only the statements that write each table (a table read in a subquery or join doesn't count)
 - count chains (`once`, `twice`, `exactly`, `at_least`, `at_most`, `times`) and `.matching(pattern)` to narrow by SQL, each used at most once
-- `cause_n_plus_one`: repeated reads from the same call stack, recursion included; only a batch's first page counts, so a `find_each` run once per record is caught, narrowed with `.on(*targets)` and `.matching(pattern)`
+- `cause_n_plus_one`: repeated reads from the same call stack, recursion included, narrowed with `.on(*targets)` and `.matching(pattern)`
 - `capture_queries { }` returns the block's queries for custom assertions, with `tables`, `reads`, `writes`, `touching`, `matching`, `select`/`filter`/`reject`, `last` and `n_plus_ones`
 - failure messages list every query with its binds, tables and call site, marking the ones that caused the failure
 - table detection handles joins, subqueries, CTEs, comma joins, schema-qualified names, DDL, TRUNCATE (as a delete), query-log comments, non-ASCII literals, postgres dollar quotes, and UPDATE..FROM / DELETE..USING on sqlite, postgres and mysql

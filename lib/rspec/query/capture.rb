@@ -7,7 +7,6 @@ module RSpec
       LIB_DIR = File.expand_path("../..", __dir__) + "/"
       BIN_DIRS = [Gem.bindir, RbConfig::CONFIG["bindir"]].uniq.map { |dir| "#{dir}/" }.freeze
       IGNORABLE = %i[schema transaction cached].freeze
-      BATCHES = "/active_record/relation/batches"
 
       # Keeps app and spec frames. BacktraceCleaner.new already silences gems,
       # stdlib and <internal:>; Rails.backtrace_cleaner would also drop spec/.
@@ -31,7 +30,7 @@ module RSpec
         callback = lambda do |*, payload|
           next if ignored?(payload, ignore)
 
-          query = Query.from_payload(payload, **frames)
+          query = Query.from_payload(payload, backtrace:)
           mutex.synchronize { queries << query }
         end
 
@@ -47,18 +46,10 @@ module RSpec
         end
       end
 
-      # backtrace: "path:line" for each app frame, nearest first. Labels are dropped:
-      # their quoting differs across Ruby versions and the line already says it.
-      #
-      # batch: ActiveRecord's batch iteration issued the query, so a batches frame
-      # comes before the first app frame. A query in the block find_each yields to
-      # has an app frame first, so an N+1 inside the loop still counts.
-      def frames
-        lines = caller_locations.map { |loc| "#{loc.path}:#{loc.lineno}" }
-        batch = lines.any? { |line| line.include?(BATCHES) } &&
-                lines.take_while { |line| CLEANER.clean([line]).empty? }.any? { |line| line.include?(BATCHES) }
-
-        { backtrace: CLEANER.clean(lines), batch: }
+      # "path:line" for each app frame, nearest first. Labels are dropped: their
+      # quoting differs across Ruby versions and the line already says it.
+      def backtrace
+        CLEANER.clean(caller_locations.map { |loc| "#{loc.path}:#{loc.lineno}" })
       end
 
       def ignored?(payload, ignore)
