@@ -66,12 +66,20 @@ module RSpec
       def at_least(count) = set_count(integer!(count).., "at_least(#{count.inspect})")
       def at_most(count) = set_count(0..integer!(count), "at_most(#{count.inspect})")
 
-      def between(min, max)
-        unless [min, max].all? { |n| n.is_a?(Integer) && n >= 0 } && min <= max
-          raise ArgumentError, "between needs two non-negative Integers, the smaller first, got #{min.inspect}, #{max.inspect}"
+      # between(2, 3) or between(2..3); open ends are at_least and at_most
+      def between(*bounds)
+        range =
+          case bounds
+          in [Range => r] then r
+          in [Integer => min, Integer => max] then min..max
+          else nil
+          end
+        valid = range && [range.begin, range.end].all? { |n| n.is_a?(Integer) && n >= 0 } && range.any?
+        unless valid
+          raise ArgumentError, "between needs a non-empty Range or two non-negative Integers, the smaller first, got #{bounds.map(&:inspect).join(", ")}"
         end
 
-        set_count(min..max, "between(#{min}, #{max})")
+        set_count(range, "between(#{bounds.map(&:inspect).join(", ")})")
       end
 
       # syntactic sugar: exactly(n).times
@@ -233,7 +241,7 @@ module RSpec
         raise ArgumentError, "#{head}; use one count: `at_least(#{min})`" if max.nil?
         raise ArgumentError, "#{head}; use one count: `at_most(#{max})`" if min.zero?
 
-        raise ArgumentError, "#{head}; use one count: `between(#{min}, #{max})`"
+        raise ArgumentError, "#{head}; use one count: `between(#{min}..#{max})`"
       end
 
       # Each refusal says what to write instead.
