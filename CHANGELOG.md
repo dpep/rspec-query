@@ -1,4 +1,4 @@
-## Unreleased
+## 0.2.0 (2026-12-20)
 - a model target matches only queries on its own database, in any role or shard; a table name matches any database. A spec that passed on a same-named table in another database fails: target the table name, or the model that owns the table
 - `cause_n_plus_one` counts repeats within one database and one request or job (one Rails executor run). A `to cause_n_plus_one` that pinned the same read on two databases, or a once-per-page query across page loads, fails: neither is an N+1, so remove the pin
 - `cause_n_plus_one.except(*targets)`: the mirror of `.on`, leaving out N+1s that touch the given tables or models or match the given patterns, so `not_to cause_n_plus_one.except(:comments)` allow-lists a known N+1 and guards the rest. Combines with `.on` and `.matching`
