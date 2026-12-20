@@ -26,6 +26,7 @@ nothing else) and `write_to_database(...)` (writes).
 expect { cache.fetch(:user) }.not_to query
 expect { User.first }.to query.once
 expect { report.run }.to query.at_most(5).times
+expect { report.run }.to query.between(2, 3).times
 
 # at least these: a table (String or Symbol), a model, or a Regexp over the SQL
 expect { checkout }.to query(Order).twice
@@ -115,7 +116,8 @@ It's a sibling, not `query(...).only`:
 ### Chains
 
 `once`, `twice`, `exactly(n)`, `at_least(n)`, `at_most(n)` and `times` (sugar)
-follow rspec-notifications. Counts are non-negative Integers. A count chain
+follow rspec-notifications; `between(min, max)` is the range, as
+`query(users: min..max)` is in the hash. Counts are non-negative Integers. A count chain
 applies with no target (all queries) or one target. With more targets, or a
 hash, it raises and suggests the hash.
 
@@ -126,8 +128,7 @@ hash, it raises and suggests the hash.
 **Each chain is used once.** A second count, a second `.matching`, or a second
 `.on` would silently replace the first, so each raises and says what to write:
 
-- two counts forming a range: the hash form (`query(users: 3..5)`), or with no
-  target, `capture_queries { ... }.size` and `be_between`
+- two counts forming a range: `between(min, max)`
 - two counts meeting at one number: `exactly(n)`
 - two counts bounding the same side: the stricter one
 - two counts that can't both hold: one count

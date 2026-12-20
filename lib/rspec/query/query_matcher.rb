@@ -62,9 +62,17 @@ module RSpec
 
       def once = exactly(1)
       def twice = exactly(2)
-      def exactly(count) = set_count(count, "exactly(#{count.inspect})") { count }
-      def at_least(count) = set_count(count, "at_least(#{count.inspect})") { count.. }
-      def at_most(count) = set_count(count, "at_most(#{count.inspect})") { 0..count }
+      def exactly(count) = set_count(integer!(count), "exactly(#{count.inspect})")
+      def at_least(count) = set_count(integer!(count).., "at_least(#{count.inspect})")
+      def at_most(count) = set_count(0..integer!(count), "at_most(#{count.inspect})")
+
+      def between(min, max)
+        unless [min, max].all? { |n| n.is_a?(Integer) && n >= 0 } && min <= max
+          raise ArgumentError, "between needs two non-negative Integers, the smaller first, got #{min.inspect}, #{max.inspect}"
+        end
+
+        set_count(min..max, "between(#{min}, #{max})")
+      end
 
       # syntactic sugar: exactly(n).times
       def times = self
@@ -188,18 +196,19 @@ module RSpec
         raise ArgumentError, "count for #{target.inspect} must be a non-negative Integer or Range, got #{count.inspect}"
       end
 
-      def set_count(count, chain)
-        unless count.is_a?(Integer) && count >= 0
-          raise ArgumentError, "count must be a non-negative Integer, got #{count.inspect}"
-        end
+      def integer!(count)
+        return count if count.is_a?(Integer) && count >= 0
 
+        raise ArgumentError, "count must be a non-negative Integer, got #{count.inspect}"
+      end
+
+      def set_count(count, chain)
         if @hash_given || @expected.size > 1
           hash = @expected.keys.map { |key| pair(key, count) }.join(", ")
           raise ArgumentError, "a count chain applies to one target; " \
                                "put per-target counts in a hash instead, e.g. `#{matcher_name}(#{hash})`"
         end
 
-        count = yield
         refuse_second_count!(count) if @count_chain
 
         @count_chain = chain
@@ -224,13 +233,7 @@ module RSpec
         raise ArgumentError, "#{head}; use one count: `at_least(#{min})`" if max.nil?
         raise ArgumentError, "#{head}; use one count: `at_most(#{max})`" if min.zero?
 
-        suggestion =
-          if @expected.empty?
-            "`expect(capture_queries { ... }#{".writes" if @writes}.size).to be_between(#{min}, #{max})`"
-          else
-            "a hash: `#{matcher_name}(#{pair(@expected.keys.first, min..max)})`"
-          end
-        raise ArgumentError, "#{head}; for a range, use #{suggestion}"
+        raise ArgumentError, "#{head}; use one count: `between(#{min}, #{max})`"
       end
 
       # Each refusal says what to write instead.
