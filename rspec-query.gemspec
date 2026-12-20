@@ -1,0 +1,29 @@
+require_relative "lib/rspec/query/version"
+
+Gem::Specification.new do |s|
+  s.name        = "rspec-query"
+  s.version     = RSpec::Query::VERSION
+  s.authors     = ["Daniel Pepper"]
+  s.description = "RSpec matchers for ActiveRecord queries"
+  s.files       = `git ls-files * ':!:spec'`.split("\n")
+  s.homepage    = "https://github.com/dpep/rspec-query"
+  s.license     = "MIT"
+  s.summary     = "RSpec::Query"
+
+  s.metadata = {
+    "changelog_uri" => "#{s.homepage}/blob/main/CHANGELOG.md",
+    "rubygems_mfa_required" => "true",
+    "source_code_uri" => s.homepage,
+  }
+
+  s.required_ruby_version = ">= 3.2"
+
+  s.add_dependency "activerecord", ">= 7.1"
+  s.add_dependency "rspec-expectations", ">= 3"
+
+  s.add_development_dependency "debug", ">= 1"
+  s.add_development_dependency "rspec", ">= 3.10"
+  s.add_development_dependency "rspec-debugging"
+  s.add_development_dependency "simplecov", ">= 1"
+  s.add_development_dependency "sqlite3", ">= 2"
+end
