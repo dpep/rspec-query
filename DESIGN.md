@@ -195,7 +195,7 @@ no twin, since nothing else defines it.
 A verb on the block, like `query`, `raise_error` and `change`. `to` is allowed,
 so a known N+1 can be pinned and its fix noticed. When the listing shows repeats
 that didn't count, the message says why, so it doesn't look like a
-contradiction: "N identical queries came from different call stacks".
+contradiction: "N identical queries came from different call stacks, databases or requests".
 
 ### `capture_queries { }`
 
