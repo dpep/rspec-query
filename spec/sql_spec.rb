@@ -197,6 +197,37 @@ RSpec.describe RSpec::Query::SQL do
     ["TRUNCATE tags, comments", %w[tags comments], :delete],
   ]
 
+  corpus "DDL", [
+    ['CREATE TABLE "tmp_a" ("id" bigserial primary key, "x" character varying)', %w[tmp_a], :other],
+    ['CREATE TABLE "tmp_c" ("id" bigint NOT NULL, "user_id" bigint, CONSTRAINT "fk_rails_1" FOREIGN KEY ("user_id") REFERENCES "users" ("id") ON DELETE CASCADE, "name" text)', %w[tmp_c users], :other],
+    ['ALTER TABLE "users" ADD "zz" integer', %w[users], :other],
+    ['ALTER TABLE "users" ADD "a" integer, ADD "b" integer', %w[users], :other],
+    ['ALTER TABLE "tmp_a" ADD CONSTRAINT "fk_rails_2" FOREIGN KEY ("user_id") REFERENCES "users" ("id") ON UPDATE CASCADE', %w[tmp_a users], :other],
+    ['ALTER TABLE "tmp_a" RENAME TO "tmp_b"', %w[tmp_a tmp_b], :other],
+    ['CREATE INDEX "index_users_on_name" ON "users" ("name")', %w[users], :other],
+    ["CREATE INDEX `index_users_on_name` ON `users` (`name`)", %w[users], :other],
+    ['CREATE UNIQUE INDEX CONCURRENTLY IF NOT EXISTS "ix" ON ONLY "users" USING btree ("name")', %w[users], :other],
+    ["DROP INDEX `index_users_on_name` ON `users`", %w[users], :other],
+    ['DROP INDEX "index_users_on_name"', [], :other],
+    ['DROP TABLE IF EXISTS "tmp_b" CASCADE', %w[tmp_b], :other],
+    # hand-written
+    ["CREATE TABLE t (id int REFERENCES users, name text)", %w[t users], :other],
+    ["CREATE TEMP TABLE tmp_y AS SELECT * FROM orders", %w[tmp_y orders], :other],
+    ["DROP TABLE a, b", %w[a b], :other],
+    ["LOCK TABLE users IN ACCESS SHARE MODE", %w[users], :other],
+  ]
+
+  corpus "postgres TABLE, ROWS FROM and SELECT INTO (hand-written)", [
+    ["TABLE users", %w[users], :select],
+    ["WITH x AS (SELECT * FROM users) TABLE x", %w[users], :select],
+    ["SELECT * FROM ROWS FROM (generate_series(1, 2)) AS g(n) JOIN users ON true", %w[users], :select],
+    ["SELECT * INTO TEMP tmp_x FROM users", %w[tmp_x users], :select],
+    ["SELECT * INTO UNLOGGED TABLE tmp_x FROM users", %w[tmp_x users], :select],
+    ["INSERT INTO temp (a) VALUES (1)", %w[temp], :insert],
+    ["SELECT t.index, index FROM users t JOIN orders ON 1 = 1", %w[users orders], :select],
+    ["SELECT * FROM `users` USE INDEX (ix) JOIN `orders` ON 1 = 1", %w[users orders], :select],
+  ]
+
   corpus "no tables", [
     ["SELECT 1", [], :select],
     ["SELECT NOW()", [], :select],

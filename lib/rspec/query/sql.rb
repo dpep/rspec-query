@@ -13,6 +13,7 @@ module RSpec
         "UPDATE" => :update,
         "DELETE" => :delete,
         "TRUNCATE" => :delete,
+        "TABLE" => :select, # postgres TABLE t
       }.freeze
 
       # Unquoted words that can't be a table name or alias.
@@ -25,10 +26,12 @@ module RSpec
 
       LITERALS = %i[string number placeholder].freeze
 
-      # Words skipped before the name in a :target or :named position
+      # Words skipped before the name in a :target, :named or :ref position,
+      # when a name or another of them follows
       SKIP = {
-        target: %w[ONLY IGNORE LOW_PRIORITY],
-        named: %w[TABLE ONLY],
+        target: %w[ONLY IGNORE LOW_PRIORITY TEMP TEMPORARY UNLOGGED TABLE],
+        named: %w[TABLE ONLY IF NOT EXISTS],
+        ref: [],
       }.freeze
 
       module Lexicon
@@ -260,18 +263,25 @@ module RSpec
           tok = @tokens[i]
 
           case @state
-          when :target, :named
-            # a write target (never a CTE), or a name after TABLE: no function
-            # call follows, so INTO t (cols) is a column list
+          when :target, :named, :ref
+            # A write target (never a CTE), a name after TABLE or an index's
+            # ON, or after REFERENCES (a single name). No function call
+            # follows, so INTO t (cols) is a column list.
             return i + 2 if @state == :target && word?(tok, "OR") # sqlite UPDATE OR IGNORE
-            return i + 1 if word?(tok, *SKIP.fetch(@state))
+
+            skip = SKIP.fetch(@state)
+            return i + 1 if word?(tok, *skip) && (name?(@tokens[i + 1]) || word?(@tokens[i + 1], *skip))
 
             if name?(tok)
               name, j = read_name(i)
               record(name, cte: @state != :target)
-              @state = :after_table
+              @state = @state == :ref ? nil : :after_table
               return j
             end
+          when :index
+            # [UNIQUE] INDEX [CONCURRENTLY] [IF NOT EXISTS] [name] ON t
+            return transition(i, :named) if word?(tok, "ON")
+            return i + 1 if name?(tok) || word?(tok, "NOT")
           when :delete
             return i + 1 if word?(tok, "LOW_PRIORITY", "QUICK", "IGNORE") || punct?(tok, ",")
 
@@ -289,6 +299,7 @@ module RSpec
             end
           when :table
             return i + 1 if word?(tok, "LATERAL", "ONLY")
+            return i + 2 if word?(tok, "ROWS") && word?(@tokens[i + 1], "FROM") # ROWS FROM (f(), g())
 
             if punct?(tok, "(")
               # A subquery, or a parenthesized join scanned as a table list
@@ -310,10 +321,10 @@ module RSpec
               @state = :after_table
               return j
             end
-          when :after_table
-            return transition(i, :alias) if word?(tok, "AS")
+          when :after_table, :after_alias
+            return transition(i, :alias) if @state == :after_table && word?(tok, "AS")
+            return alias!(i) if @state == :after_table && name?(tok) # bare alias
             return transition(i, :table) if punct?(tok, ",")
-            return alias!(i) if name?(tok) # bare alias
 
             if punct?(tok, "(") # column list: INSERT INTO t (a, b) or AS v(a, b)
               @stack << Frame.new(:expr, :after_table)
@@ -321,7 +332,7 @@ module RSpec
               return i + 1
             end
           when :alias
-            return alias!(i) if tok.type == :ident || tok.type == :word
+            return alias!(i) if name?(tok)
           when :cte_name
             if tok.type == :ident || tok.type == :word
               @pending_cte = tok.value.downcase
@@ -366,6 +377,8 @@ module RSpec
             @state = frame&.resume
           elsif punct?(tok, ";")
             @ctes.reject! { |_, depth| depth >= @stack.size }
+          elsif word?(tok, "REFERENCES") # also in CREATE TABLE's column list
+            @state = :ref
           elsif @stack.last&.kind == :expr
             # no tables in expressions, only in their subqueries
           elsif word?(tok, "WITH")
@@ -385,6 +398,12 @@ module RSpec
             start_write(:delete) unless after?(i, "ON")
           elsif word?(tok, "TRUNCATE")
             start_write(:named)
+          elsif word?(tok, "TABLE")
+            @state = :named
+          elsif word?(tok, "INDEX")
+            @state = :index
+          elsif word?(tok, "TO")
+            @state = :ref if after?(i, "RENAME")
           elsif word?(tok, "SET")
             @write = nil if @write && @write[:depth] == @stack.size
           elsif word?(tok, "USING")
@@ -407,7 +426,7 @@ module RSpec
         # AS x or a bare x after a table
         def alias!(i)
           @aliases[@tokens[i].value.downcase] ||= @last if @last
-          transition(i, :after_table)
+          transition(i, :after_alias)
         end
 
         def transition(i, state)
