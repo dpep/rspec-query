@@ -31,20 +31,47 @@ end
 In Rails, Bundler loads it; there's nothing to require. Elsewhere, add
 `require "rspec/query"` to `spec_helper.rb`.
 
+Put the code under test in `expect { }` and the setup outside it. A request
+spec and a model spec:
+
+```ruby
+RSpec.describe "GET /users", type: :request do
+  # two or more users, so an N+1 has something to repeat
+  before { 2.times { User.create!(name: "ada").posts.create!(title: "hello") } }
+
+  it "loads users and their posts in two queries" do
+    expect { get "/users" }.not_to cause_n_plus_one
+    expect { get "/users" }.to query.exactly(2).times
+  end
+end
+
+RSpec.describe User do
+  let!(:user) { User.create!(name: "ada") }
+
+  it "loads posts in one query" do
+    expect { user.posts.to_a }.to query(:posts).once
+  end
+end
+```
+
 
 ## Good to know
 
 - **Everything inside `expect { }` counts**, including a lazy `let` loading for
-  the first time and your own lookups (`Post.first.id`). That can make
+  the first time and your own lookups (`Post.first.id`). A count higher than
+  you expect usually means setup ran inside the block, and it can make
   `to query(:users)` pass for the wrong reason. Load setup before the block, or
   use `let!`.
+- **So does whatever the block sets off**: callbacks, `after_commit`, jobs that
+  perform inside it, and queries from other threads, such as a Capybara
+  server's. [What counts](docs/query.md#what-counts) has the details.
+- **Transactions, schema lookups and query-cache hits don't count**, so they
+  can't break an `at_most`. [Ignored queries](#ignored-queries) has the list.
+- **An N+1 needs at least two rows.** With one, nothing repeats, so
+  `not_to cause_n_plus_one` passes whatever the code does. Seed two or more.
 - **Your own `query` hides the matcher.** A `let(:query)` or `def query` wins,
   and the call fails with a confusing error. Use
   [`make_queries`](docs/query.md#make_queries) in that group.
-- **Transactions and query-cache hits don't count**, so they can't break an
-  `at_most`. [Ignored queries](#ignored-queries) has the full list.
-- **A `load_async` query counts in the block that uses its result**, not the
-  one that started it, as in Rails' own query assertions.
 
 The first one, in practice:
 
@@ -80,11 +107,13 @@ expect { checkout }.to query(Order)       # the model's table_name
 expect { dashboard }.to query(/COUNT\(/)  # any query whose SQL matches
 ```
 
-Count with a chain, or put per-target counts in a hash. A count is an Integer
-or a Range:
+Count with a chain, which counts every query when it has no target, or put
+per-target counts in a hash. A count is an Integer or a Range:
 
 ```ruby
+expect { checkout }.to query.exactly(4).times  # every query, like assert_queries_count
 expect { checkout }.to query(Order).twice
+expect { dashboard }.to query.between(1..3).times
 expect { checkout }.to query(users: 1, Order => 2)
 expect { dashboard }.to query(orders: 1..3, /COUNT\(/ => 1)
 ```
@@ -133,7 +162,7 @@ expect { User.includes(:posts).each { |user| user.posts.to_a } }.not_to cause_n_
 
 An N+1 is the same read, repeated from the same call stack. The
 [N+1 guide](docs/n-plus-one.md) has the exact rule, the edge cases, and
-narrowing with `.on`.
+narrowing with `.on` and `.except`.
 
 
 ## capture_queries
@@ -187,7 +216,10 @@ expected block to only query "users" exactly 1 time and "orders" exactly 1 time
 ```
 
 Each entry shows the SQL, its binds, the tables it touched, and the nearest
-line of your code that ran it.
+line of your code that ran it, relative to the project root. In an app with
+more than one database, the tables end with the query's database, as in
+`(audits @animals)`. A query from a thread other than the example's ends with
+`(other thread)`.
 
 
 ## Ignored queries
@@ -220,10 +252,10 @@ A change lasts as long as the scope that made it:
 
 ## Documentation
 
-- [query, only_query and write_to_database](docs/query.md): targets, counts, `.matching`, `make_queries`
-- [cause_n_plus_one](docs/n-plus-one.md): what counts as an N+1, and narrowing
+- [query, only_query and write_to_database](docs/query.md): targets, counts and what counts, `.matching`, `make_queries`
+- [cause_n_plus_one](docs/n-plus-one.md): what counts as an N+1, narrowing, and threads, requests and jobs
 - [capture_queries](docs/capture-queries.md): the query collection, for custom assertions
-- [Compared with other libraries](docs/comparison.md)
+- [Compared with other libraries](docs/comparison.md), and migrating from them
 - [CHANGELOG](CHANGELOG.md)
 
 
