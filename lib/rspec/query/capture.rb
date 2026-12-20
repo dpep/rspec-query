@@ -10,10 +10,9 @@ module RSpec
 
       # Keeps app and spec frames. BacktraceCleaner.new already silences gems,
       # stdlib and <internal:>; Rails.backtrace_cleaner would also drop spec/.
+      # No path filters: they run before silencers, which then see relative paths.
       CLEANER = ActiveSupport::BacktraceCleaner.new.tap do |cleaner|
-        cleaner.add_filter { |line| line.delete_prefix("#{Dir.pwd}/") }
-        # filters run before silencers, so this gem's lib may be pwd-relative
-        cleaner.add_silencer { |line| File.expand_path(line).start_with?(LIB_DIR) }
+        cleaner.add_silencer { |line| line.start_with?(LIB_DIR) }
         # gem executables (bin/rspec, bin/bundle), which the gem silencer misses
         cleaner.add_silencer { |line| line.start_with?(*BIN_DIRS) }
       end
@@ -49,7 +48,13 @@ module RSpec
       # "path:line" for each app frame, nearest first. Labels are dropped: their
       # quoting differs across Ruby versions and the line already says it.
       def backtrace
-        CLEANER.clean(caller_locations.map { |loc| "#{loc.path}:#{loc.lineno}" })
+        clean(caller_locations.map { |loc| "#{loc.path}:#{loc.lineno}" })
+      end
+
+      # App frames, relative to the working directory.
+      def clean(lines)
+        pwd = "#{Dir.pwd}/"
+        CLEANER.clean(lines).map { |line| line.delete_prefix(pwd) }
       end
 
       def ignored?(payload, ignore)

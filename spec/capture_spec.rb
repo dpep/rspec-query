@@ -51,6 +51,16 @@ RSpec.describe RSpec::Query::Capture do
     end
   end
 
+  describe ".clean" do
+    it "drops gem executables installed under the working directory, as with vendor/bundle" do
+      stub_const("#{described_class}::BIN_DIRS", ["#{Dir.pwd}/vendor/bundle/bin/"])
+
+      frames = ["#{Dir.pwd}/spec/x_spec.rb:1", "#{Dir.pwd}/vendor/bundle/bin/rspec:25"]
+
+      expect(described_class.clean(frames)).to eq ["spec/x_spec.rb:1"]
+    end
+  end
+
   describe "ignore" do
     it "drops schema queries by default" do
       expect(capture { User.connection.columns("users") }).to be_empty
