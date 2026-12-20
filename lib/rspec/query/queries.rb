@@ -55,9 +55,10 @@ module RSpec
         ["#<RSpec::Query::Queries size=#{size}>", (Formatter.list(self) unless empty?)].compact.join("\n")
       end
 
-      # One Queries per N+1: identical reads from one call stack on one database, two or more times.
+      # One Queries per N+1: identical reads from one call stack on one database,
+      # two or more times, within one executor run (a request or job) when made in one.
       def n_plus_ones
-        reads.group_by { |q| [q.fingerprint, q.call_stack, q.database] }
+        reads.group_by { |q| [q.fingerprint, q.call_stack, q.database, q.run] }
           .values
           .select { |group| group.size > 1 }
           .map { |group| Queries.new(group) }

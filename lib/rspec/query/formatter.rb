@@ -36,6 +36,7 @@ module RSpec
         parts = [query.sql]
         parts << query.binds.inspect if query.binds.any?
         parts << "(#{with_database(query.tables.empty? ? "no tables" : query.tables.join(", "), query, databases)})"
+        parts << "(other thread)" if query.thread != Thread.current
         parts.join("  ")
       end
 

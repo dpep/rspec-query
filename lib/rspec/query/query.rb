@@ -2,8 +2,9 @@ module RSpec
   module Query
     # One captured query. Patterns match sql_without_comments, so query log tags
     # can't satisfy them.
-    Query = Data.define(:sql, :sql_without_comments, :name, :binds, :cached, :operation, :tables, :write_tables, :fingerprint, :backtrace, :database) do
-      def self.from_payload(payload, backtrace: [])
+    Query = Data.define(:sql, :sql_without_comments, :name, :binds, :cached, :operation, :tables, :write_tables, :fingerprint, :backtrace, :database, :thread, :run) do
+      # run: the Rails executor run (one request or job) the query was made in, as an id; nil outside one.
+      def self.from_payload(payload, backtrace: [], thread: Thread.current, run: nil)
         sql = payload[:sql]
         binds = payload[:type_casted_binds]
         binds = binds.call if binds.respond_to?(:call)
@@ -20,6 +21,8 @@ module RSpec
           fingerprint: SQL.fingerprint(sql),
           backtrace:,
           database: payload[:connection]&.pool&.db_config&.name,
+          thread:,
+          run:,
         )
       end
 

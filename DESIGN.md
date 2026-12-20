@@ -235,6 +235,8 @@ propagates.
 | `fingerprint` | `SQL.fingerprint(sql)`: normalized SQL, readable in failures |
 | `backtrace` | app frames only, cleaned (see Call site) |
 | `database` | `payload[:connection].pool.db_config.name` ("primary", "animals"); nil when the payload has no connection |
+| `thread` | the `Thread` that ran it |
+| `run` | the Rails executor run (one request or job) it ran in, as an id; nil outside one (see N+1 rule) |
 
 Methods:
 
@@ -275,9 +277,14 @@ tables written. `n_plus_ones` returns an Array of `Queries`, one per N+1 group.
 2. **Subscribe** to `sql.active_record` for the block. The subscription is
    global, so queries from other threads (a Capybara server) are captured too,
    as in Rails' assertions. Appends go through a Mutex.
-3. **Record.** The callback runs on the querying thread, so it reads `caller`
-   there. It drops ignored payloads before building a `Query`, so noise is never
-   parsed.
+3. **Record.** The callback runs on the querying thread, so it reads `caller`,
+   the thread and the executor run there. It drops ignored payloads before
+   building a `Query`, so noise is never parsed.
+
+Capturing every thread is on purpose: a Capybara server's queries must count.
+The cost is that a leftover thread (an `:async` job from the previous example)
+counts too, so the listing marks every query from a thread other than the
+current one `(other thread)`. Counting doesn't change.
 
 **`load_async`** results are instrumented through `FutureResult::EventBuffer`
 and flushed on the thread that consumes them. A query counts in the block that
@@ -397,8 +404,9 @@ Every failure lists each query with its tables, so a misread shows up as
 ## N+1 rule
 
 Identical reads from the same call stack on the same database, two or more
-times, are an N+1. `Queries#n_plus_ones` groups the reads by
-`[fingerprint, call_stack, database]` and keeps every group of 2 or more.
+times, within one request or job, are an N+1. `Queries#n_plus_ones` groups the
+reads by `[fingerprint, call_stack, database, run]` and keeps every group of 2
+or more.
 
 - **The whole de-recursed stack, not the first frame.** Every loop iteration has
   the same stack, so the whole stack loses no detections and stops two callers
@@ -416,6 +424,18 @@ times, are an N+1. `Queries#n_plus_ones` groups the reads by
   false positive the stack key doesn't prevent.
 - **Queries issued from the example count** (`2.times { User.find(1) }`),
   because spec frames are app frames.
+- **One request or job at a time.** A server thread's stack has no spec frames,
+  so a layout query on two page loads would share a stack. `run` keeps them
+  apart: it's the active `ActiveSupport::Executor` run, which Rails starts per
+  request (`ActionDispatch::Executor`) and per job (ActiveJob wraps `perform`
+  in the reloader, which runs inside the executor). It's read from each
+  executor subclass's `active_key` in `IsolatedExecutionState`, the same on AR
+  7.1 through 8.1, and needs no Rails. A reloader run isn't a unit of its own,
+  so `perform_now` inside a request stays in the request's run.
+- **Outside a run, threads aren't kept apart.** Work fanned out over plain
+  threads repeats one stack per thread, and that's an N+1. Keying on the
+  thread would miss it, and wouldn't separate requests anyway: a server reuses
+  its threads.
 
 ## Failure messages
 
@@ -433,7 +453,8 @@ expected block to only query "users" exactly 1 time and "orders" exactly 2 times
 ```
 
 In an app with more than one database, each line names its database after the
-tables: `(audits @animals)`. A single-database app never sees it.
+tables: `(audits @animals)`. A single-database app never sees it. A query from
+another thread ends `(other thread)`.
 
 N+1 groups show their cleaned backtrace. When the block made no queries, the
 message ends `..., but no queries were made`. Listings aren't truncated: a
