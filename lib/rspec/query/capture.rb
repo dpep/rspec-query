@@ -8,6 +8,8 @@ module RSpec
     module Capture
       LIB_DIR = File.realpath("../..", __dir__) + "/"
       RSPEC_CORE = %r{/lib/rspec/core/}
+      # RubyGems' install layout, gems/<name>-<version>/, under any prefix
+      INSTALLED_GEM = %r{/gems/[^/]+-\d[^/]*/}
       IGNORABLE = %i[schema transaction cached].freeze
 
       # Keeps app and spec frames. BacktraceCleaner.new already silences gems,
@@ -15,6 +17,8 @@ module RSpec
       # No path filters: they run before silencers, which then see relative paths.
       CLEANER = ActiveSupport::BacktraceCleaner.new.tap do |cleaner|
         cleaner.add_silencer { |line| line.start_with?(LIB_DIR) }
+        # gems outside Gem.path, as in a standalone bundle
+        cleaner.add_silencer { |line| line.match?(INSTALLED_GEM) }
       end
 
       module_function

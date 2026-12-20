@@ -308,20 +308,31 @@ list is the whole configuration surface.
 
 ### Call site
 
-The callback cleans `caller` with one module-level
-`ActiveSupport::BacktraceCleaner.new`, which already silences gems, stdlib and
-`<internal:` frames. It adds:
-
-- a silencer for this gem's own `lib/`, needed when the gem loads from a path;
-- a cut of every frame outward of the outermost rspec-core frame: whatever
-  launched the run (an app binstub, a gem's `bin/rspec`, `bundle exec`), wherever
-  it's installed;
-- after cleaning, frames are real paths with the project root stripped.
+The rule: a call site is a frame of your code, outside installed gems, Ruby,
+this gem and whatever launched RSpec, shown as its real path relative to the
+project root.
 
 The project root is the nearest directory, from the launch directory up, that
-holds `spec/` (where RSpec looks for the project), read once at load. Real
-paths make a symlinked spec path and its target the same frame, and the root is
-never the current directory: the block may change it or delete it.
+holds `spec/` (where RSpec looks for the project), read once at load. It's never
+the current directory, which the block may change or delete. Real paths make a
+symlinked spec path and its target the same frame.
+
+The callback resolves each frame of `caller` to its real path, then:
+
+- cuts every frame outward of the outermost rspec-core frame: whatever launched
+  the run (an app binstub, a gem's `bin/rspec`, `bundle exec`), wherever it's
+  installed;
+- cleans with one module-level `ActiveSupport::BacktraceCleaner.new`, which
+  already silences gems on `Gem.path`, stdlib and `<internal:` frames, plus a
+  silencer for this gem's own `lib/` (needed when it loads from a path) and one
+  for RubyGems' `gems/<name>-<version>/` layout under any prefix (a standalone
+  bundle isn't on `Gem.path`);
+- strips the project root.
+
+Frames outside the root stay absolute rather than being dropped: a path gem
+beside the app is still your code. Silencing by what a frame is (a gem, the
+launcher) fails loud, as an extra frame; keeping only what's under the root
+would fail quiet, as a missing one.
 
 Not `Rails.backtrace_cleaner`: it's `:nodoc:`, needs Rails, and silences `spec/`,
 so a query issued straight from an example would get no call site.

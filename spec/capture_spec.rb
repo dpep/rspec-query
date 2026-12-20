@@ -100,6 +100,17 @@ RSpec.describe RSpec::Query::Capture do
       end
     end
 
+    it "drops installed gems outside Gem.path, as in a standalone bundle, but not an app's own gems/ dir" do
+      root = described_class::ROOT
+      frames = [
+        "#{root}/vendor/bundle/ruby/3.4.0/gems/activesupport-8.1.4.1/lib/active_support/notifications/fanout.rb:136",
+        "#{root}/gems/billing/lib/billing.rb:3",
+        "#{root}/app/models/finder.rb:3",
+      ]
+
+      expect(described_class.clean(frames)).to eq ["gems/billing/lib/billing.rb:3", "app/models/finder.rb:3"]
+    end
+
     describe "launcher frames, outward of RSpec's runner" do
       let(:root) { described_class::ROOT }
       let(:rspec_core) { File.dirname(RSpec::Core::Runner.method(:run).source_location.first) }

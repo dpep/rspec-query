@@ -1,3 +1,9 @@
+## Unreleased
+<!-- lane: frames -->
+- call sites are real paths relative to the project root (the nearest directory holding `spec/`), read once at load. The same line gives the same call site across `Dir.chdir` in the block, from a subdirectory launch and through a symlinked spec path, and a deleted working directory doesn't raise
+- frames outward of RSpec's runner (an app's `bin/rspec` binstub, a `--user-install` gem bin, a symlinked `BUNDLE_PATH`) are dropped
+- gem frames from a `bundle install --standalone` bundle are dropped
+
 ## 0.1.0 (2026-12-20)
 - initial release
 - `query(*targets)` (and `make_queries`, for groups that shadow `query`): assert a block queries the database, given tables, models, Regexps on the SQL, or a hash of per-target counts (Integer or Range). Is the matcher wherever `query` would be Capybara's (feature and system specs, or any group including `Capybara::DSL`); a user's own `query` helper, `let` or `def` wins
