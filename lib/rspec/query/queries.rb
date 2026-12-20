@@ -39,9 +39,9 @@ module RSpec
         ["#<RSpec::Query::Queries size=#{size}>", (Formatter.list(self) unless empty?)].compact.join("\n")
       end
 
-      # One Queries per N+1: reads repeated from one call stack.
+      # One Queries per N+1: reads repeated from one call stack. Batch loads repeat by design.
       def n_plus_ones
-        reads.group_by { |q| [q.fingerprint, q.call_stack] }
+        reads.reject(&:batch?).group_by { |q| [q.fingerprint, q.call_stack] }
           .values
           .select { |group| group.size > 1 }
           .map { |group| Queries.new(group) }

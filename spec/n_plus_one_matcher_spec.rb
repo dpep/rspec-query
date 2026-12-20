@@ -131,6 +131,18 @@ RSpec.describe RSpec::Query::NPlusOneMatcher do
       }.to fail_including("but found 1:", "2x ", 'FROM "posts"', "n_plus_one_matcher_spec.rb")
     end
 
+    it "doesn't count batch loads as an N+1" do
+      expect { User.find_each(batch_size: 1) { |user| user.name } }.not_to cause_n_plus_one
+      expect { User.in_batches(of: 1).each_record(&:name) }.not_to cause_n_plus_one
+      expect { User.find_in_batches(batch_size: 1).to_a }.not_to cause_n_plus_one
+    end
+
+    it "still catches an N+1 inside a batch loop" do
+      expect {
+        expect { User.find_each(batch_size: 1) { |user| user.posts.to_a } }.not_to cause_n_plus_one
+      }.to fail_including("but found 1:", "2x ", 'FROM "posts"')
+    end
+
     it "passes once the association is preloaded" do
       expect { User.includes(:posts).each { |user| user.posts.to_a } }.not_to cause_n_plus_one
     end

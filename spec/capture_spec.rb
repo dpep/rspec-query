@@ -51,6 +51,11 @@ RSpec.describe RSpec::Query::Capture do
     end
   end
 
+  it "marks the loads ActiveRecord's batch iteration issues" do
+    expect(capture { User.find_each(&:name) }.first).to be_batch
+    expect(capture { User.first }.first).not_to be_batch
+  end
+
   describe "ignore" do
     it "drops schema queries by default" do
       expect(capture { User.connection.columns("users") }).to be_empty
