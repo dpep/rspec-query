@@ -32,11 +32,30 @@ RSpec.describe RSpec::Query::Capture do
       expect(query.source).to eq "spec/capture_spec.rb:#{line}"
     end
 
-    it "keeps only app frames, relative to the working directory" do
+    it "keeps only app frames, relative to the project root" do
       backtrace = capture { User.count }.first.backtrace
 
       expect(backtrace).not_to be_empty
       expect(backtrace).to all(start_with("spec/"))
+    end
+
+    it "is the same line when the block changes directory" do
+      line = __LINE__ + 1
+      queries = capture { [Dir.pwd, "/"].each { |dir| Dir.chdir(dir) { User.count } } }
+
+      expect(queries.map(&:source)).to eq ["spec/capture_spec.rb:#{line}"] * 2
+    end
+
+    it "survives a deleted working directory" do
+      home = Dir.pwd
+      Dir.chdir(Dir.mktmpdir)
+      Dir.rmdir(Dir.pwd)
+      line = __LINE__ + 1
+      query = capture { User.count }.first
+
+      expect(query.source).to eq "spec/capture_spec.rb:#{line}"
+    ensure
+      Dir.chdir(home)
     end
 
     it "skips this gem's own frames, such as a matcher's, after the working directory is stripped" do
@@ -51,7 +70,36 @@ RSpec.describe RSpec::Query::Capture do
     end
   end
 
+  describe ".project_root" do
+    it "is the nearest directory, from the given one up, that holds spec/" do
+      expect(described_class.project_root("#{Dir.pwd}/lib/rspec/query")).to eq File.realpath(Dir.pwd)
+    end
+
+    it "is the given directory when none above it holds spec/" do
+      Dir.mktmpdir do |dir|
+        expect(described_class.project_root(dir)).to eq File.realpath(dir)
+      end
+    end
+  end
+
   describe ".clean" do
+    it "resolves symlinks before taking the path relative to the root" do
+      Dir.mktmpdir do |dir|
+        File.symlink(described_class::ROOT, "#{dir}/link")
+
+        expect(described_class.clean(["#{dir}/link/spec/capture_spec.rb:1"])).to eq ["spec/capture_spec.rb:1"]
+      end
+    end
+
+    it "leaves frames outside the root absolute" do
+      Dir.mktmpdir do |dir|
+        File.write("#{dir}/x.rb", "")
+        frame = "#{File.realpath(dir)}/x.rb:1"
+
+        expect(described_class.clean([frame])).to eq [frame]
+      end
+    end
+
     it "drops gem executables installed under the working directory, as with vendor/bundle" do
       stub_const("#{described_class}::BIN_DIRS", ["#{Dir.pwd}/vendor/bundle/bin/"])
 

@@ -314,7 +314,12 @@ The callback cleans `caller` with one module-level
 
 - a silencer for this gem's own `lib/`, needed when the gem loads from a path;
 - a silencer for gem executables (`bin/rspec`), which the gem silencer misses;
-- a filter that strips the `Dir.pwd + "/"` prefix.
+- after cleaning, frames are real paths with the project root stripped.
+
+The project root is the nearest directory, from the launch directory up, that
+holds `spec/` (where RSpec looks for the project), read once at load. Real
+paths make a symlinked spec path and its target the same frame, and the root is
+never the current directory: the block may change it or delete it.
 
 Not `Rails.backtrace_cleaner`: it's `:nodoc:`, needs Rails, and silences `spec/`,
 so a query issued straight from an example would get no call site.

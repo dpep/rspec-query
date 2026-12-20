@@ -1,10 +1,12 @@
 require "active_support/backtrace_cleaner"
+require "concurrent/map"
+require "pathname"
 
 module RSpec
   module Query
     # Runs a block and returns the Queries it made.
     module Capture
-      LIB_DIR = File.expand_path("../..", __dir__) + "/"
+      LIB_DIR = File.realpath("../..", __dir__) + "/"
       BIN_DIRS = [Gem.bindir, RbConfig::CONFIG["bindir"]].uniq.map { |dir| "#{dir}/" }.freeze
       IGNORABLE = %i[schema transaction cached].freeze
 
@@ -18,6 +20,17 @@ module RSpec
       end
 
       module_function
+
+      # The nearest directory, from dir up, that holds spec/: where RSpec itself
+      # looks for the project. Real path, so frames compare as real paths too.
+      def project_root(dir)
+        root = Pathname(dir).ascend.find { |path| path.join("spec").exist? } || dir
+        File.realpath(root)
+      end
+
+      LAUNCH_DIR = Dir.pwd
+      ROOT = project_root(LAUNCH_DIR)
+      REALPATHS = Concurrent::Map.new
 
       def call(&block)
         ignore = RSpec::Query.ignore.dup
@@ -51,10 +64,21 @@ module RSpec
         clean(caller_locations.map { |loc| "#{loc.path}:#{loc.lineno}" })
       end
 
-      # App frames, relative to the working directory.
+      # App frames as real paths, relative to ROOT. Never reads the current
+      # directory: the block may change it, or delete it.
       def clean(lines)
-        pwd = "#{Dir.pwd}/"
-        CLEANER.clean(lines).map { |line| line.delete_prefix(pwd) }
+        CLEANER.clean(lines.map { |line| realpath(line) }).map { |line| line.delete_prefix("#{ROOT}/") }
+      end
+
+      # "path:line" with the path resolved, relative ones against LAUNCH_DIR.
+      def realpath(line)
+        path, _, lineno = line.rpartition(":")
+        real = REALPATHS.compute_if_absent(path) do
+          File.realpath(path, LAUNCH_DIR)
+        rescue SystemCallError
+          path
+        end
+        "#{real}:#{lineno}"
       end
 
       def ignored?(payload, ignore)
