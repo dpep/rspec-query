@@ -1,7 +1,8 @@
 module RSpec
   module Query
-    # One captured query.
-    Query = Data.define(:sql, :name, :binds, :cached, :operation, :tables, :write_tables, :fingerprint, :backtrace, :batch) do
+    # One captured query. Patterns match sql_without_comments, so query log tags
+    # can't satisfy them.
+    Query = Data.define(:sql, :sql_without_comments, :name, :binds, :cached, :operation, :tables, :write_tables, :fingerprint, :backtrace, :batch) do
       def self.from_payload(payload, backtrace: [], batch: false)
         sql = payload[:sql]
         binds = payload[:type_casted_binds]
@@ -9,6 +10,7 @@ module RSpec
 
         new(
           sql:,
+          sql_without_comments: SQL.strip_comments(sql),
           name: payload[:name],
           binds: Array(binds),
           cached: payload[:cached] == true,

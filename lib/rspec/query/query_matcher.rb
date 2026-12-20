@@ -13,7 +13,7 @@ module RSpec
       end
 
       def self.hit?(query, key, writes: false)
-        key.is_a?(Regexp) ? key.match?(query.sql) : query.touches?(key, writes:)
+        key.is_a?(Regexp) ? key.match?(query.sql_without_comments) : query.touches?(key, writes:)
       end
 
       # A key as written in a call: `:users`, `/x/`.
@@ -158,7 +158,7 @@ module RSpec
       # only_query: a query is listed if it matches a listed pattern, or touches only listed tables.
       # With no tables, only a SELECT (`SELECT 1`) is harmless; DDL and the unparsed are not.
       def listed?(query)
-        return true if @expected.keys.any? { |key| key.is_a?(Regexp) && key.match?(query.sql) }
+        return true if @expected.keys.any? { |key| key.is_a?(Regexp) && key.match?(query.sql_without_comments) }
         return query.read? if query.tables.empty?
 
         query.tables.all? { |table| listed_table?(table) }

@@ -68,6 +68,12 @@ RSpec.describe RSpec::Query::Queries do
       expect(queries.matching("SELECT .")).to be_empty
     end
 
+    it "ignores SQL comments" do
+      tagged = described_class.new([query(%(SELECT 1 /*controller:users*/ -- orders\n))])
+      expect(tagged.matching(/users|orders/)).to be_empty
+      expect(tagged.matching("controller")).to be_empty
+    end
+
     it "rejects anything else" do
       expect { queries.matching(:users) }.to raise_error(ArgumentError, /got :users/)
     end

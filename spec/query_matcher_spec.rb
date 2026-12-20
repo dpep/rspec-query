@@ -304,6 +304,17 @@ RSpec.describe RSpec::Query::QueryMatcher do
       }.to fail_including("expected block to query /FOR UPDATE/ exactly 1 time, but 2 queries matched /FOR UPDATE/")
     end
 
+    it "ignores SQL comments, such as query log tags" do
+      tagged = %(SELECT "users".* FROM "users" /*controller:api_posts*/)
+      stub_capture(tagged)
+      expect {}.not_to query(/posts/)
+      expect {}.not_to query(:users).matching(/posts/)
+      expect {}.not_to query.matching("api_posts")
+      expect {
+        expect {}.to only_query(/posts/)
+      }.to fail_including("users: 1 (not listed)")
+    end
+
     it "lets only_query allow queries by pattern" do
       stub_capture(users, lock)
       expect {}.to only_query(:users, /pg_advisory/)

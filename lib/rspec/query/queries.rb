@@ -39,7 +39,7 @@ module RSpec
         narrow(@queries.select { |q| q.touches?(table, writes: @writes) })
       end
 
-      # A Regexp, or a String matched as a substring of the SQL.
+      # A Regexp, or a String matched as a substring of the SQL, comments aside.
       def matching(pattern)
         matches =
           case pattern
@@ -48,7 +48,7 @@ module RSpec
           else raise ArgumentError, "expected a Regexp or String, got #{pattern.inspect}"
           end
 
-        narrow(@queries.select { |q| matches.call(q.sql) })
+        narrow(@queries.select { |q| matches.call(q.sql_without_comments) })
       end
 
       def inspect
