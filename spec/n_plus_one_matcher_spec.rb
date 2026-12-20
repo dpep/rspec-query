@@ -166,6 +166,15 @@ RSpec.describe RSpec::Query::NPlusOneMatcher do
       }.to fail_including("but found 1:", "2x ", 'FROM "posts"')
     end
 
+    it "says a batch's later pages don't count" do
+      expect {
+        expect { User.find_each(batch_size: 1, &:name) }.to cause_n_plus_one
+      }.to fail_including(
+        "expected block to cause N+1 queries, but 2 identical queries were later pages of find_each or in_batches, " \
+        "which don't count",
+      )
+    end
+
     it "passes once the association is preloaded" do
       expect { User.includes(:posts).each { |user| user.posts.to_a } }.not_to cause_n_plus_one
     end

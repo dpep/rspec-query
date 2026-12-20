@@ -80,12 +80,17 @@ module RSpec
         true
       end
 
-      # The listing shows repeats; say why they didn't count.
+      # The listing shows repeats; say why they didn't count. With no N+1, reads
+      # repeated from one call stack are a batch's later pages.
       def no_repeats
-        repeated = @queries.reads.group_by(&:fingerprint).values.select { |group| group.size > 1 }.sum(&:size)
-        return "no query repeated" if repeated.zero?
+        repeated = @queries.reads.group_by(&:fingerprint).values.select { |group| group.size > 1 }
+        return "no query repeated" if repeated.empty?
 
-        "#{repeated} identical queries came from different call stacks"
+        pages, stacks = repeated.partition { |group| group.map(&:call_stack).uniq.one? }
+        reasons = []
+        reasons << "#{stacks.sum(&:size)} identical queries came from different call stacks" if stacks.any?
+        reasons << "#{pages.sum(&:size)} identical queries were later pages of find_each or in_batches, which don't count" if pages.any?
+        reasons.join(", and ")
       end
 
       def groups(groups)
