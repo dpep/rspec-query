@@ -4,7 +4,7 @@ require "rspec/debugging"
 require "simplecov"
 
 SimpleCov.start do
-  skip "/spec/"
+  add_filter "/spec/"
 end
 
 if ENV["CI"] == "true" || ENV["CODECOV_TOKEN"]

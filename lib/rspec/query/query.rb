@@ -1,0 +1,28 @@
+module RSpec
+  module Query
+    # One captured query.
+    Query = Data.define(:sql, :name, :binds, :cached, :operation, :tables, :fingerprint, :backtrace) do
+      def self.from_payload(payload, backtrace: [])
+        sql = payload[:sql]
+        binds = payload[:type_casted_binds]
+        binds = binds.call if binds.respond_to?(:call)
+
+        new(
+          sql:,
+          name: payload[:name],
+          binds: Array(binds),
+          cached: payload[:cached] == true,
+          operation: SQL.operation(sql),
+          tables: SQL.tables(sql),
+          fingerprint: SQL.fingerprint(sql),
+          backtrace:,
+        )
+      end
+
+      def cached? = cached
+      def read? = operation == :select
+      def write? = %i[insert update delete].include?(operation)
+      def source = backtrace.first
+    end
+  end
+end
