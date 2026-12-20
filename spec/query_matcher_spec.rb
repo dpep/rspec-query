@@ -47,6 +47,8 @@ RSpec.describe RSpec::Query::QueryMatcher do
       stub_capture(users, orders)
       expect {}.to query.between(2, 3).times
       expect {}.to query(:users).between(0, 1).times
+      expect {}.to query.between(2..3).times
+      expect {}.to query.between(1...3).times
       expect {
         expect {}.to query.between(3, 5).times
       }.to fail_with(<<~MSG.chomp)
@@ -452,7 +454,7 @@ RSpec.describe RSpec::Query::QueryMatcher do
     it "names make_queries in its refusals, as query is shadowed" do
       stub_capture
       expect { make_queries(:users).at_least(1).at_most(3) }.to raise_error(
-        ArgumentError, "make_queries already has a count, at_least(1); use one count: `between(1, 3)`",
+        ArgumentError, "make_queries already has a count, at_least(1); use one count: `between(1..3)`",
       )
       expect { make_queries(:users, :orders).once }.to raise_error(ArgumentError, /e.g. `make_queries\(users: 1, orders: 1\)`/)
       expect { expect {}.not_to make_queries(users: 1) }.to raise_error(
@@ -512,10 +514,10 @@ RSpec.describe RSpec::Query::QueryMatcher do
     describe "a chain used twice" do
       it "refuses a second count, suggesting between" do
         expect { query(:users).at_least(3).at_most(5) }.to raise_error(
-          ArgumentError, "query already has a count, at_least(3); use one count: `between(3, 5)`",
+          ArgumentError, "query already has a count, at_least(3); use one count: `between(3..5)`",
         )
-        expect { write_to_database.at_most(5).at_least(3) }.to raise_error(ArgumentError, /use one count: `between\(3, 5\)`/)
-        expect { query.between(1, 5).at_least(3) }.to raise_error(ArgumentError, "query already has a count, between(1, 5); use one count: `between(3, 5)`")
+        expect { write_to_database.at_most(5).at_least(3) }.to raise_error(ArgumentError, /use one count: `between\(3..5\)`/)
+        expect { query.between(1, 5).at_least(3) }.to raise_error(ArgumentError, "query already has a count, between(1, 5); use one count: `between(3..5)`")
       end
 
       it "refuses counts that can't both hold" do
@@ -556,8 +558,12 @@ RSpec.describe RSpec::Query::QueryMatcher do
     end
 
     it "rejects bad counts" do
-      expect { query.between(3, 2) }.to raise_error(ArgumentError, "between needs two non-negative Integers, the smaller first, got 3, 2")
+      expect { query.between(3, 2) }.to raise_error(ArgumentError, "between needs a non-empty Range or two non-negative Integers, the smaller first, got 3, 2")
       expect { query.between(-1, 2) }.to raise_error(ArgumentError, /got -1, 2/)
+      expect { query.between(3..2) }.to raise_error(ArgumentError, /got 3..2/)
+      expect { query.between(2...2) }.to raise_error(ArgumentError, /got 2...2/)
+      expect { query.between(2..) }.to raise_error(ArgumentError, /got 2../)
+      expect { query.between(2) }.to raise_error(ArgumentError, /got 2/)
       expect { query.exactly("2") }.to raise_error(ArgumentError, /non-negative Integer, got "2"/)
       expect { query.at_least(-1) }.to raise_error(ArgumentError, /non-negative Integer/)
       expect { query(users: "1") }.to raise_error(ArgumentError, /count for :users .* got "1"/)

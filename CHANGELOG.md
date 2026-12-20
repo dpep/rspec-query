@@ -3,7 +3,7 @@
 - each query records its `database` (the db config name). A model target matches only queries on its own database, in any role or shard, so a same-named table in another database no longer satisfies it; a table name still matches any database. The same read on two databases is no longer an N+1, and in an app with more than one database the listing names each query's: `(audits @animals)`
 - each query records its `thread`, and the listing marks queries from a thread other than the example's `(other thread)`, such as a Capybara server's or a job left running by an earlier example
 - an N+1 is counted within one request or job (one Rails executor run, recorded as `run`), so a once-per-page query on two page loads from a server thread is no longer an N+1; an N+1 inside one page is still caught
-- `between(min, max)` count chain, as in `query.between(2, 3).times`: a range of queries with or without a target, with the full listing on failure. Chaining two counts that form a range now suggests it
+- `between` count chain, taking a Range or two Integers, as in `query.between(2..3).times`: a range of queries with or without a target, with the full listing on failure. Chaining two counts that form a range now suggests it
 <!-- lane: frames -->
 - call sites are real paths relative to the project root (the nearest directory holding `spec/`), read once at load. The same line gives the same call site across `Dir.chdir` in the block, from a subdirectory launch and through a symlinked spec path, and a deleted working directory doesn't raise
 - frames outward of RSpec's runner (an app's `bin/rspec` binstub, a `--user-install` gem bin, a symlinked `BUNDLE_PATH`) are dropped
