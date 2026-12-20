@@ -48,3 +48,14 @@ RSpec.describe RSpec::Query do
     end
   end
 end
+
+RSpec.describe "RSpec::Query.ignore between examples", order: :defined do
+  it "can be changed inside an example" do
+    RSpec::Query.ignore << /leak/
+    expect(RSpec::Query.ignore).to include(/leak/)
+  end
+
+  it "is restored after it" do
+    expect(RSpec::Query.ignore).to eq %i[schema transaction cached]
+  end
+end

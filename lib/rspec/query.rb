@@ -62,3 +62,14 @@ module RSpec
     end
   end
 end
+
+RSpec.configure do |config|
+  # A change to RSpec::Query.ignore inside an example stays in that example;
+  # one made at load time, in spec_helper, applies to every example.
+  config.around do |example|
+    ignore = RSpec::Query.ignore.dup
+    example.run
+  ensure
+    RSpec::Query.ignore.replace(ignore)
+  end
+end
