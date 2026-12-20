@@ -241,6 +241,43 @@ RSpec.describe RSpec::Query::QueryMatcher do
     end
   end
 
+  describe ".matching" do
+    let(:locked) { 'SELECT "orders".* FROM "orders" WHERE "orders"."id" = ? FOR UPDATE' }
+
+    it "narrows by SQL before counting, with a Regexp or a substring" do
+      stub_capture(orders, locked, users)
+      expect {}.to query(:orders).matching(/FOR UPDATE/).once
+      expect {}.to query.matching("FOR UPDATE").once
+      expect {}.to query(users: 0, orders: 1).matching(/FOR UPDATE/)
+      expect {}.not_to query.matching(/pg_sleep/)
+      expect {}.not_to write_to_database.matching(/orders/)
+    end
+
+    it "names the narrowing, and counts only matching queries" do
+      stub_capture(orders, locked, users)
+      expect {
+        expect {}.not_to query(:orders).matching(/FOR UPDATE/)
+      }.to fail_with(<<~MSG.chomp)
+        expected block not to query "orders" matching /FOR UPDATE/, but 1 of 3 queries did
+          - #{orders}  (orders)
+          * #{locked}  (orders)
+          - #{users}  (users)
+      MSG
+
+      expect {
+        expect {}.to query.matching("FOR UPDATE").twice
+      }.to fail_including('expected block to query the database exactly 2 times matching "FOR UPDATE", but it made 1 matching query')
+    end
+
+    it "is refused under only_query, whose meaning it would blur" do
+      expect { only_query(:orders).matching(/FOR UPDATE/) }.to raise_error(ArgumentError, /use `query\(...\).matching\(...\)`/)
+    end
+
+    it "rejects other patterns" do
+      expect { query.matching(:orders) }.to raise_error(ArgumentError, "matching takes a Regexp or a String, got :orders")
+    end
+  end
+
   describe "make_queries" do
     it "is query, for groups where let(:query) shadows the matcher" do
       stub_capture(users)

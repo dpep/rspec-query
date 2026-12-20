@@ -7,6 +7,17 @@ module RSpec
     class QueryMatcher
       include RSpec::Matchers::Composable
 
+      # Stand-ins for Queries#matching (lane B), shared with NPlusOneMatcher.
+      def self.pattern(pattern)
+        return pattern if pattern.is_a?(Regexp) || pattern.is_a?(String)
+
+        raise ArgumentError, "matching takes a Regexp or a String, got #{pattern.inspect}"
+      end
+
+      def self.narrow(queries, pattern)
+        Queries.new(queries.select { |query| pattern.is_a?(Regexp) ? pattern.match?(query.sql) : query.sql.include?(pattern) })
+      end
+
       def initialize(targets, only: false, writes: false)
         targets = targets.dup
         counts = targets.last.is_a?(Hash) ? targets.pop : {}
@@ -32,6 +43,17 @@ module RSpec
 
       # syntactic sugar: exactly(n).times
       def times = self
+
+      # Narrows to queries whose SQL matches: a Regexp, or a String substring.
+      def matching(pattern)
+        if @only
+          raise ArgumentError, "only_query can't be narrowed with matching, since it's unclear whether unmatched " \
+                               "queries may touch other tables; use `query(...).matching(...)`, or `capture_queries`"
+        end
+
+        @pattern = self.class.pattern(pattern)
+        self
+      end
 
       # --- matcher protocol ------------------------------------------------
 
@@ -62,7 +84,7 @@ module RSpec
       def supports_value_expectations? = false
 
       def description
-        "#{verb} #{object("and")}"
+        "#{verb} #{object("and")}#{narrowing}"
       end
 
       def failure_message
@@ -74,11 +96,11 @@ module RSpec
       end
 
       def failure_message_when_negated
-        head = "expected block not to #{verb} #{object("or")}"
+        head = "expected block not to #{verb} #{object("or")}#{narrowing}"
         return "#{head}, but no queries were made" if @queries.empty?
 
         observed =
-          if @expected.empty? && !@writes
+          if @expected.empty? && !narrowed?
             "it made #{Formatter.pluralize(@marked.size, "query")}"
           else
             "#{@marked.size} of #{Formatter.pluralize(@queries.size, "query")} did"
@@ -92,6 +114,7 @@ module RSpec
       def capture(block)
         @queries = RSpec::Query.capture(&block)
         @scope = @writes ? @queries.writes : @queries
+        @scope = self.class.narrow(@scope, @pattern) if @pattern
       end
 
       def expect_table(target, count)
@@ -178,10 +201,16 @@ module RSpec
       end
 
       def observed
-        return "it made #{Formatter.pluralize(@scope.size, @writes ? "write" : "query")}" if @expected.empty?
+        return "it made #{Formatter.pluralize(@scope.size, "#{"matching " if @pattern}#{@writes ? "write" : "query"}")}" if @expected.empty?
 
         table = @expected.keys.first
         "it #{@writes ? "wrote to" : "queried"} #{table.inspect} #{Formatter.pluralize(@actual[table], "time")}"
+      end
+
+      def narrowed? = @writes || @pattern
+
+      def narrowing
+        @pattern ? " matching #{@pattern.inspect}" : ""
       end
 
       def matcher_name
