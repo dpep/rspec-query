@@ -1,4 +1,5 @@
 require "active_record"
+require "rspec/core"
 require "rspec/expectations"
 
 require_relative "query/version"

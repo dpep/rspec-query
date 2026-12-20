@@ -3,6 +3,7 @@ PATH
   specs:
     rspec-query (0.0.0)
       activerecord (>= 7.1)
+      rspec-core (>= 3)
       rspec-expectations (>= 3)
 
 GEM

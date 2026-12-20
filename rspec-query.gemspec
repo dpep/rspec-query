@@ -19,6 +19,7 @@ Gem::Specification.new do |s|
   s.required_ruby_version = ">= 3.2"
 
   s.add_dependency "activerecord", ">= 7.1"
+  s.add_dependency "rspec-core", ">= 3"
   s.add_dependency "rspec-expectations", ">= 3"
 
   s.add_development_dependency "debug", ">= 1"
