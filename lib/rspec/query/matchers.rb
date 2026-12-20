@@ -59,8 +59,7 @@ end
 module RSpec
   module Query
     # Capybara::DSL defines `query` too, and is included into feature and system
-    # specs after RSpec::Matchers. Including this after it puts the matcher back;
-    # a `let(:query)` still wins, as it's defined on the group itself.
+    # specs after RSpec::Matchers. Including this after it puts the matcher back.
     module CapybaraQuery
       def query(*targets)
         QueryMatcher.new(targets)
@@ -70,9 +69,13 @@ module RSpec
 end
 
 RSpec.configure do |config|
-  # by :suite every group has its Capybara include, so this one lands after it
+  # Only where query would be Capybara's: a user's own helper, let or def wins.
+  # By :suite every group has its includes, so the owner is final.
   config.before(:suite) do
-    config.include RSpec::Query::CapybaraQuery, type: :feature
-    config.include RSpec::Query::CapybaraQuery, type: :system
+    RSpec.world.all_example_groups.each do |group|
+      next unless group.method_defined?(:query) && group.instance_method(:query).owner.name == "Capybara::DSL"
+
+      group.include(RSpec::Query::CapybaraQuery)
+    end
   end
 end
