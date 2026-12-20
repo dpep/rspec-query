@@ -32,8 +32,8 @@ expect { checkout }.not_to query(:posts, :comments)
 A query touches every table it names, so `Order.joins(:user)` counts for both
 `orders` and `users`. A tokenizer reads the tables from anything ActiveRecord
 generates on sqlite, postgres and mysql; hand-written SQL is best effort. Every
-failure lists each query's tables, so a misread is easy to spot.
-[DESIGN.md](../DESIGN.md#sql-analysis-a-tokenizer-not-pg_query) has the details.
+failure lists each query's tables, so a misread is easy to spot, and a `Regexp`
+target matches the SQL itself if you need to work around one.
 
 A bare name matches any schema's table: `query(:users)` matches `public.users`,
 and the reverse. Two different schemas never match.
@@ -41,6 +41,12 @@ and the reverse. Two different schemas never match.
 A model target needs its own table. An abstract class raises, and so does an
 STI subclass, whose queries look the same as its parent's. Target the table or
 the STI base class instead.
+
+In an app with more than one database, a model target matches only queries on
+its own database, in any role or shard. A table name matches any database. So
+when `Audit` and `AnimalAudit` both use an `audits` table in different
+databases, `query(Audit)` ignores `AnimalAudit`'s queries, `query(:audits)`
+matches both, and `query(Audit, AnimalAudit)` lists each.
 
 
 ## Counts
@@ -51,11 +57,13 @@ expect { checkout }.to query(Order).twice
 expect { checkout }.to query(:payments).exactly(1).times
 expect { checkout }.to query.at_most(4).times
 expect { dashboard }.to query(:orders).at_least(1).times
+expect { dashboard }.to query.between(1, 3).times
 ```
 
+`between` takes two Integers or a Range: `between(1, 3)` or `between(1..3)`.
+
 A count chain takes one target, or none to count every query, and a matcher
-takes one chain. For several targets or a range, use a hash of Integers or
-Ranges:
+takes one chain. For several targets, use a hash of Integers or Ranges:
 
 ```ruby
 expect { checkout }.to query(users: 1, Order => 2)
@@ -66,6 +74,37 @@ expect { checkout }.to query(:users, payments: 1)  # a bare target means "at lea
 `not_to` doesn't take a count or a hash, and raises if given one: it's unclear
 whether `not_to query(:users).once` means "never" or "any number but one". Say
 the count you expect instead, with `to`.
+
+Counts are per table, not per statement. One `eager_load` query joins two
+tables, so it counts once for each, and per-table counts can add up to more
+than the queries made. Pin the total with a chain that has no target:
+
+```ruby
+expect { Post.eager_load(:user).to_a }.to query(posts: 1, users: 1)
+expect { Post.eager_load(:user).to_a }.to query.once
+```
+
+### What counts
+
+Every query made while the block runs counts, except the ones
+[`RSpec::Query.ignore`](../README.md#ignored-queries) skips: by default BEGIN,
+COMMIT, ROLLBACK and savepoints, ActiveRecord's schema lookups, and query-cache
+hits. That includes:
+
+- setup that runs inside the block, such as a lazy `let`. A count higher than
+  you expect usually means this; load setup first, or use `let!`.
+- callbacks, `after_commit` included.
+- jobs that perform inside the block: with the `:inline` adapter, or inside
+  `perform_enqueued_jobs`. A job that's only enqueued runs later, outside it.
+- queries from other threads, such as a Capybara server's, a `Thread.new` in
+  your code, or a job an earlier example left running. The listing marks them
+  `(other thread)`.
+
+A `load_async` query that runs in the background counts in the block that uses
+its result, and its call site is the line that uses it. It runs in the
+background only with an async query executor configured and outside a
+`transaction` block. Otherwise it runs, and counts, where `load_async` is
+called.
 
 
 ## only_query
@@ -80,20 +119,13 @@ expect { checkout }.to only_query(:users, :orders, :payments)
 expect { checkout }.to only_query(users: 1, orders: 2, payments: 1)
 ```
 
-It takes the same targets and counts as `query`. To allow a table without
-requiring it, give it `0..`. A `Regexp` target allows the queries it matches,
-whatever they touch.
+It takes the same targets and counts as `query`, so a join counts once for
+each table it touches. To allow a table without requiring it, give it `0..`. A
+`Regexp` target allows the queries it matches, whatever they touch.
 
 ```ruby
 expect { checkout }.to only_query(:users, :orders, payments: 0..)
-```
-
-Counts are per table, not per statement. One `eager_load` query joins two
-tables, so it counts once for each:
-
-```ruby
 expect { Post.eager_load(:user).to_a }.to only_query(posts: 1, users: 1)
-expect { Post.eager_load(:user).to_a }.to query.once
 ```
 
 A SELECT with no tables (`SELECT 1`) is always allowed. Any other statement
