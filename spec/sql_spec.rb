@@ -283,6 +283,7 @@ RSpec.describe RSpec::Query::SQL do
         ["INSERT OR REPLACE INTO tags (id, name) VALUES (1, 'x')", %w[tags]],
         ["REPLACE INTO `tags` (`id`, `name`) VALUES (1, 'x')", %w[tags]],
         ["MERGE INTO tags t USING users u ON t.id = u.id WHEN MATCHED THEN UPDATE SET name = u.name", %w[tags]],
+        ["MERGE INTO tags t USING users u ON t.id = u.id WHEN MATCHED THEN DELETE WHEN NOT MATCHED THEN INSERT (name) VALUES (u.name)", %w[tags]],
       ],
       "updates" => [
         ['UPDATE "orders" SET "total" = ? WHERE "orders"."user_id" = ?', %w[orders]],
