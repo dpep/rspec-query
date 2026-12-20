@@ -16,6 +16,25 @@ module RSpec
         key.is_a?(Regexp) ? key.match?(query.sql) : query.tables.include?(key)
       end
 
+      # A key as written in a call: `:users`, `/x/`.
+      def self.literal(key)
+        key.is_a?(Regexp) ? key.inspect : key.to_sym.inspect
+      end
+
+      # Each chain is used at most once: a second `matching` would silently replace the first.
+      def self.refuse_second_matching!(old, new)
+        return unless old
+
+        sources = [old, new].map do |pattern|
+          next Regexp.escape(pattern) if pattern.is_a?(String)
+
+          pattern.options.zero? ? pattern.source : pattern.to_s
+        end
+        both = Regexp.new(sources.map { |source| "(?=.*#{source})" }.join, Regexp::MULTILINE)
+        raise ArgumentError, "matching takes one pattern, and this already matches #{old.inspect}; " \
+                             "to require both, use `matching(#{both.inspect})`"
+      end
+
       def initialize(targets, only: false, writes: false)
         targets = targets.dup
         counts = targets.last.is_a?(Hash) ? targets.pop : {}
@@ -45,6 +64,7 @@ module RSpec
       # Narrows to queries whose SQL matches: a Regexp, or a String substring.
       def matching(pattern)
         Queries.new.matching(pattern) # raises now on a bad pattern, not when the block runs
+        self.class.refuse_second_matching!(@pattern, pattern)
         @pattern = pattern
         return self unless @only
 
@@ -134,12 +154,7 @@ module RSpec
 
       # A hash entry as written in a call: `users: 2`, `/x/ => 2`.
       def pair(key, count)
-        key.is_a?(Regexp) ? "#{key.inspect} => #{count}" : "#{literal(key).delete_prefix(":")}: #{count}"
-      end
-
-      # A key as written in a call: `:users`, `/x/`.
-      def literal(key)
-        key.is_a?(Regexp) ? key.inspect : key.to_sym.inspect
+        key.is_a?(Regexp) ? "#{key.inspect} => #{count}" : "#{self.class.literal(key).delete_prefix(":")}: #{count}"
       end
 
       def validate_count(target, count)
@@ -165,13 +180,35 @@ module RSpec
                                "put per-target counts in a hash instead, e.g. `#{matcher_name}(#{hash})`"
         end
 
+        count = yield
+        refuse_second_count!(count) if @count_chain
+
         @count_chain = chain
         if @expected.empty?
-          @total = yield
+          @total = count
         else
-          @expected[@expected.keys.first] = yield
+          @expected[@expected.keys.first] = count
         end
         self
+      end
+
+      # A second chain would silently replace the first. When both can hold, name the Range that says so.
+      def refuse_second_count!(count)
+        head = "#{matcher_name} already has a count, #{@count_chain}"
+        bounds = [@expected.empty? ? @total : @expected.values.first, count].map do |c|
+          c.is_a?(Range) ? [c.begin || 0, c.end] : [c, c]
+        end
+        min = bounds.map(&:first).max
+        max = bounds.filter_map(&:last).min
+        raise ArgumentError, "#{head}; give it one count" if max.nil? || min > max
+
+        suggestion =
+          if @expected.empty?
+            "`expect(capture_queries { ... }#{".writes" if @writes}.size).to be_between(#{min}, #{max})`"
+          else
+            "a hash: `#{matcher_name}(#{pair(@expected.keys.first, min..max)})`"
+          end
+        raise ArgumentError, "#{head}; for a range, use #{suggestion}"
       end
 
       # Each refusal says what to write instead.
@@ -182,7 +219,7 @@ module RSpec
         end
 
         if @hash_given
-          targets = @expected.keys.map { |key| literal(key) }.join(", ")
+          targets = @expected.keys.map { |key| self.class.literal(key) }.join(", ")
           raise ArgumentError, "counts can't be used with not_to; use " \
                                "`not_to #{matcher_name}(#{targets})` to forbid those, or `to` with the counts you expect"
         end

@@ -389,6 +389,42 @@ RSpec.describe RSpec::Query::QueryMatcher do
       expect { write_to_database(orders: 1).once }.to raise_error(ArgumentError, /`write_to_database\(orders: 1\)`/)
     end
 
+    describe "a chain used twice" do
+      it "refuses a second count, suggesting the Range" do
+        expect { query(:users).at_least(3).at_most(5) }.to raise_error(
+          ArgumentError, "query already has a count, at_least(3); for a range, use a hash: `query(users: 3..5)`",
+        )
+        expect { write_to_database(:users).at_most(5).at_least(3) }.to raise_error(ArgumentError, /use a hash: `write_to_database\(users: 3..5\)`/)
+        expect { query(/x/).at_least(3).at_most(5) }.to raise_error(ArgumentError, %r{`query\(/x/ => 3..5\)`})
+      end
+
+      it "names capture_queries for a range of total queries" do
+        expect { query.at_least(3).at_most(5) }.to raise_error(
+          ArgumentError, "query already has a count, at_least(3); for a range, use `expect(capture_queries { ... }.size).to be_between(3, 5)`",
+        )
+        expect { write_to_database.at_least(1).at_most(2) }.to raise_error(ArgumentError, /capture_queries \{ ... \}.writes.size\)/)
+      end
+
+      it "refuses counts that can't both hold" do
+        expect { query(:users).once.twice }.to raise_error(ArgumentError, "query already has a count, exactly(1); give it one count")
+      end
+
+      it "refuses before not_to runs the block" do
+        ran = false
+        expect {
+          expect { ran = true }.not_to query(:users).once.twice
+        }.to raise_error(ArgumentError, /already has a count/)
+        expect(ran).to be false
+      end
+
+      it "refuses a second matching, suggesting one Regexp for both" do
+        expect { query.matching(/"posts"/).matching("users") }.to raise_error(
+          ArgumentError, %q(matching takes one pattern, and this already matches /"posts"/; to require both, use `matching(/(?=.*"posts")(?=.*users)/m)`),
+        )
+        expect { write_to_database.matching(/a/i).matching(/b/) }.to raise_error(ArgumentError, /`matching\(\/\(\?=\.\*\(\?i-mx:a\)\)\(\?=\.\*b\)\/m\)`/)
+      end
+    end
+
     it "rejects bad counts" do
       expect { query.exactly("2") }.to raise_error(ArgumentError, /non-negative Integer, got "2"/)
       expect { query.at_least(-1) }.to raise_error(ArgumentError, /non-negative Integer/)

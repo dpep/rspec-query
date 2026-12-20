@@ -82,6 +82,15 @@ RSpec.describe RSpec::Query::NPlusOneMatcher do
       }.to fail_including('expected block to cause N+1 queries on "users", but found 2 elsewhere:', "2x #{comments}")
     end
 
+    it "refuses a second on or matching" do
+      expect { cause_n_plus_one.on(:posts).on(User) }.to raise_error(
+        ArgumentError, "on takes every target in one call: `on(:posts, :users)`",
+      )
+      expect { cause_n_plus_one.matching(/a/).matching("b") }.to raise_error(
+        ArgumentError, "matching takes one pattern, and this already matches /a/; to require both, use `matching(/(?=.*a)(?=.*b)/m)`",
+      )
+    end
+
     it "rejects an empty or invalid narrowing" do
       expect { cause_n_plus_one.on }.to raise_error(ArgumentError, /at least one table, model or pattern/)
       expect { cause_n_plus_one.on(1) }.to raise_error(ArgumentError, /got 1/)

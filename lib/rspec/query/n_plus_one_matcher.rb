@@ -13,13 +13,20 @@ module RSpec
       def on(*targets)
         raise ArgumentError, "on needs at least one table, model or pattern" if targets.empty?
 
-        @targets = targets.map { |target| QueryMatcher.key(target) }
+        keys = targets.map { |target| QueryMatcher.key(target) }
+        if @targets.any?
+          raise ArgumentError, "on takes every target in one call: " \
+                               "`on(#{(@targets + keys).map { |key| QueryMatcher.literal(key) }.join(", ")})`"
+        end
+
+        @targets = keys
         self
       end
 
       # Only groups whose SQL matches: a Regexp, or a String substring.
       def matching(pattern)
         Queries.new.matching(pattern) # raises now on a bad pattern, not when the block runs
+        QueryMatcher.refuse_second_matching!(@pattern, pattern)
         @pattern = pattern
         self
       end
