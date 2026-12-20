@@ -36,13 +36,23 @@ RSpec.describe "multiple databases" do
   end
 
   describe "the listing" do
-    it "names each query's database when the block used more than one" do
+    it "names each query's database in an app with more than one" do
       expect {
         expect { Audit.first; AnimalAudit.first }.to query(Audit).twice
       }.to fail_including("(audits @primary)", "(audits @animals)")
+
+      # the block used one database, and not the one the model is on
+      expect {
+        expect { AnimalAudit.first }.to query(Audit)
+      }.to fail_including("(audits @animals)")
     end
 
-    it "leaves it out for one database" do
+    it "leaves it out in an app with one database" do
+      handler = ActiveRecord::Base.connection_handler
+      allow(handler).to receive(:connection_pool_list).and_wrap_original do |original, *args|
+        original.call(*args).select { |pool| pool.db_config.name == "primary" }
+      end
+
       expect {
         expect { Audit.first }.to query(Audit).twice
       }.to fail_including("(audits)\n")

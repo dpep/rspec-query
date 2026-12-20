@@ -269,10 +269,10 @@ module RSpec
           status = @failing.include?(key) ? "expected #{count_phrase(count || (1..))}" : "ok"
           "  #{label(key)}: #{@actual[key]} (#{status})"
         end
-        databases = Formatter.several_databases?(@queries)
+        databases = Formatter.several_databases?
         unlisted = @unlisted.flat_map do |query|
           tables = query.tables.empty? ? ["(no tables)"] : query.tables.reject { |table| listed_table?(table, query.database) }
-          databases ? tables.map { |table| "#{table} @#{query.database}" } : tables
+          tables.map { |table| Formatter.with_database(table, query, databases) }
         end.tally
         lines += unlisted.map { |table, count| "  #{table}: #{count} (not listed)" }
         lines.join("\n")

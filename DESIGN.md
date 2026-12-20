@@ -432,8 +432,8 @@ expected block to only query "users" exactly 1 time and "orders" exactly 2 times
   ...listing, with the orders and payments queries marked...
 ```
 
-When the queries span more than one database, each line names its database
-after the tables: `(audits @animals)`. A single-database app never sees it.
+In an app with more than one database, each line names its database after the
+tables: `(audits @animals)`. A single-database app never sees it.
 
 N+1 groups show their cleaned backtrace. When the block made no queries, the
 message ends `..., but no queries were made`. Listings aren't truncated: a
@@ -450,9 +450,11 @@ its `database`, the name of its pool's db config.
   read or a shard's query still matches the model, while a same-named table in
   another database doesn't. A table name or Symbol matches any database.
 - **N+1 groups are per database**, so one loop over two databases isn't one.
-- **The listing names the database only when it's needed**, when the queries
-  span more than one. Naming it always would add `@primary` to every line of
-  every single-database app.
+- **The listing names each query's database in an app with more than one**
+  (more than one db config name across its pools). Naming it only when a block
+  spans databases would hide it when a model target misses because the block's
+  one query ran on the other database. Naming it always would add `@primary` to
+  every line of every single-database app.
 - **No role or shard field.** Under transactional fixtures, the default in
   rspec-rails, the test setup points every role at the writer's pool, so a
   replica read runs on the writer and reports its role and database. The role
