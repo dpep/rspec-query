@@ -91,6 +91,10 @@ RSpec.describe RSpec::Query::Capture do
       end
     end
 
+    it "resolves a relative frame against the launch directory, not the current one" do
+      expect(Dir.chdir("/") { described_class.clean(["spec/../spec/capture_spec.rb:1"]) }).to eq ["spec/capture_spec.rb:1"]
+    end
+
     it "leaves frames outside the root absolute" do
       Dir.mktmpdir do |dir|
         File.write("#{dir}/x.rb", "")
