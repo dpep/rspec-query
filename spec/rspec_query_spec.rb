@@ -59,3 +59,34 @@ RSpec.describe "RSpec::Query.ignore between examples", order: :defined do
     expect(RSpec::Query.ignore).to eq %i[schema transaction cached]
   end
 end
+
+RSpec.describe "RSpec::Query.ignore between groups", order: :defined do
+  context "when a group changes it in before(:context)" do
+    before(:context) { RSpec::Query.ignore << /group/ }
+
+    it "applies to the group's examples" do
+      expect(RSpec::Query.ignore).to include(/group/)
+    end
+
+    context "and a nested group changes it too" do
+      before(:context) { RSpec::Query.ignore << /nested/ }
+
+      it "applies both" do
+        expect(RSpec::Query.ignore).to include(/group/, /nested/)
+      end
+    end
+
+    context "and a later nested group runs" do
+      it "has the group's change, not its sibling's" do
+        expect(RSpec::Query.ignore).to include(/group/)
+        expect(RSpec::Query.ignore).not_to include(/nested/)
+      end
+    end
+  end
+
+  context "when a later group runs" do
+    it "is restored" do
+      expect(RSpec::Query.ignore).to eq %i[schema transaction cached]
+    end
+  end
+end

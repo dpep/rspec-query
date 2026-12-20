@@ -63,9 +63,34 @@ module RSpec
   end
 end
 
+module RSpec
+  module Query
+    # Saves RSpec::Query.ignore when a group starts and restores it when it finishes.
+    class IgnoreScope
+      def initialize
+        @saved = []
+      end
+
+      def example_group_started(_notification)
+        @saved.push(RSpec::Query.ignore.dup)
+      end
+
+      def example_group_finished(_notification)
+        RSpec::Query.ignore.replace(@saved.pop)
+      end
+    end
+  end
+end
+
 RSpec.configure do |config|
-  # A change to RSpec::Query.ignore inside an example stays in that example;
-  # one made at load time, in spec_helper, applies to every example.
+  # A change to RSpec::Query.ignore lasts for the scope that made it: an
+  # example, a group's before(:context), or, at load time, the whole suite.
+  # Config :context hooks run for top-level groups only; the reporter's group
+  # events wrap every group's hooks, nested groups included.
+  config.before(:suite) do
+    config.reporter.register_listener(RSpec::Query::IgnoreScope.new, :example_group_started, :example_group_finished)
+  end
+
   config.around do |example|
     ignore = RSpec::Query.ignore.dup
     example.run
