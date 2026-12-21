@@ -5,7 +5,8 @@ module RSpec
   module Query
     # match_query_snapshot. See RSpec::Matchers#match_query_snapshot.
     #
-    # A snapshot is a file of fingerprints, one query per line, in order.
+    # A snapshot is a file of fingerprints, one query per line, in order, each
+    # INSERT's columns left out.
     class SnapshotMatcher
       include RSpec::Matchers::Composable
 
@@ -36,8 +37,8 @@ module RSpec
         claim!
         @queries = RSpec::Query.capture(&block)
         databases = Formatter.several_databases?
-        @actual = @queries.map { |query| Formatter.with_database(query.fingerprint, query, databases) }
-        @expected = path.read.lines(chomp: true) if path.exist?
+        @actual = @queries.map { |query| Formatter.with_database(SQL.elide_insert_columns(query.fingerprint), query, databases) }
+        @expected = path.read(encoding: Encoding::UTF_8).lines(chomp: true) if path.exist?
         return true if @actual == @expected
         return false unless write?
 

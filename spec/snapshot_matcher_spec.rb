@@ -39,6 +39,14 @@ RSpec.describe RSpec::Query::SnapshotMatcher do
         #{users}
         SELECT "orders".* FROM "orders" WHERE "orders"."id" IN (?)
       TXT
+      expect(messages).to eq ["Wrote query snapshot #{file}"]
+    end
+
+    it "leaves out an INSERT's columns" do
+      ENV["CI"] = "true"
+      record("INSERT INTO \"orders\" (...) VALUES (?)", users)
+      stub_capture(insert_order, users)
+      expect {}.to match_query_snapshot("checkout")
     end
 
     it "is named after the spec file and the example" do
@@ -82,7 +90,7 @@ RSpec.describe RSpec::Query::SnapshotMatcher do
       }.to fail_with(<<~MSG.chomp)
         expected block to match the query snapshot #{file}
          #{users}
-        +#{insert_order}
+        +INSERT INTO "orders" (...) VALUES (?)
          #{orders}
           - #{users}  (users)
           * #{insert_order}  (orders)

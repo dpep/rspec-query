@@ -460,6 +460,56 @@ RSpec.describe RSpec::Query::SQL do
     end
   end
 
+  describe "elide_insert_columns" do
+    def elide(sql) = described_class.elide_insert_columns(described_class.fingerprint(sql))
+
+    {
+      "sqlite" => ['INSERT INTO "orders" ("user_id", "total") VALUES (?, ?) RETURNING "id"', 'INSERT INTO "orders" (...) VALUES (?) RETURNING "id"'],
+      "postgres" => ['INSERT INTO "shop"."orders" ("user_id", "total") VALUES ($1, $2) RETURNING "id", "token"', 'INSERT INTO "shop"."orders" (...) VALUES (?) RETURNING "id", "token"'],
+      "mysql, whose inlined values include NULL" => ["INSERT INTO `orders` (`user_id`, `note`) VALUES (1, NULL)", "INSERT INTO `orders` (...) VALUES (?)"],
+      "quoted names holding parens" => ['INSERT INTO "a (b)" ("c)", "d") VALUES (1, 2)', 'INSERT INTO "a (b)" (...) VALUES (?)'],
+      "one column" => ['INSERT INTO "users" ("name") VALUES (?)', 'INSERT INTO "users" (...) VALUES (?)'],
+      "several rows, with defaults and timestamps" => [
+        'INSERT INTO "t" ("a", "b", "c") VALUES (1, DEFAULT, CURRENT_TIMESTAMP), (NULL, 2, CURRENT_TIMESTAMP)', 'INSERT INTO "t" (...) VALUES (?)',
+      ],
+      "a row that queries" => [
+        "INSERT INTO t (a, b) VALUES (1, (SELECT MAX(id) FROM users)), (2, 3)", "INSERT INTO t (...) VALUES (?, (SELECT MAX(id) FROM users)), (?)",
+      ],
+      "INSERT ... SELECT" => ["INSERT INTO t (a, b) SELECT a, b FROM s WHERE a = 1", "INSERT INTO t (...) SELECT a, b FROM s WHERE a = ?"],
+      "a skipped duplicate" => ["INSERT IGNORE INTO `t` (`a`) VALUES (1)", "INSERT IGNORE INTO `t` (...) VALUES (?)"],
+      "an alias and OVERRIDING" => ["INSERT INTO t AS x (a) OVERRIDING SYSTEM VALUE VALUES (1)", "INSERT INTO t AS x (...) OVERRIDING SYSTEM VALUE VALUES (?)"],
+      "an insert in a CTE" => [
+        "WITH n AS (INSERT INTO t (a, b) VALUES (1, 2) RETURNING id) INSERT INTO s (c) SELECT id FROM n",
+        "WITH n AS (INSERT INTO t (...) VALUES (?) RETURNING id) INSERT INTO s (...) SELECT id FROM n",
+      ],
+      "ON CONFLICT, keeping what decides and does the update" => [
+        'INSERT INTO "t" ("id","a") VALUES (1, 2) ON CONFLICT ("id") DO UPDATE SET "a"=excluded."a" RETURNING "id"',
+        'INSERT INTO "t" (...) VALUES (?) ON CONFLICT ("id") DO UPDATE SET "a"=excluded."a" RETURNING "id"',
+      ],
+      "ON DUPLICATE KEY UPDATE, keeping the update" => [
+        "INSERT INTO `t` (`id`,`a`) VALUES (1, 2) AS `t_values` ON DUPLICATE KEY UPDATE `a`=`t_values`.`a`, `b`=VALUES(`b`)",
+        "INSERT INTO `t` (...) VALUES (?) AS `t_values` ON DUPLICATE KEY UPDATE `a`=`t_values`.`a`, `b`=VALUES(`b`)",
+      ],
+    }.each do |label, (sql, expected)|
+      it("elides #{label}") { expect(elide(sql)).to eq expected }
+    end
+
+    it "leaves every other statement as it is" do
+      [
+        'INSERT INTO "t" DEFAULT VALUES RETURNING "id"',
+        "INSERT INTO `t` () VALUES ()",
+        "INSERT INTO t (SELECT a, b FROM s)",
+        "INSERT INTO t VALUES (?)",
+        'UPDATE "t" SET "a" = ? WHERE "t"."id" IN (?)',
+        'SELECT COUNT(*) FROM "t" WHERE ("a", "b") IN ((?), (?))',
+        "CREATE TABLE t (a int, b int)",
+        "INSERT INTO t (a, b",
+        "INSERT INTO",
+        "",
+      ].each { |sql| expect(elide(sql)).to eq sql }
+    end
+  end
+
   describe "strip_comments" do
     def strip(sql) = described_class.strip_comments(sql)
 
@@ -503,6 +553,7 @@ RSpec.describe RSpec::Query::SQL do
         expect { described_class.tables(sql) }.not_to raise_error, sql
         expect { described_class.operation(sql) }.not_to raise_error, sql
         expect { described_class.fingerprint(sql) }.not_to raise_error, sql
+        expect { described_class.elide_insert_columns(sql) }.not_to raise_error, sql
         expect { described_class.strip_comments(sql) }.not_to raise_error, sql
         expect { described_class.write_tables(sql) }.not_to raise_error, sql
       end
