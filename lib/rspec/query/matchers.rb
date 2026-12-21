@@ -1,6 +1,7 @@
 require_relative "formatter"
 require_relative "query_matcher"
 require_relative "n_plus_one_matcher"
+require_relative "snapshot_matcher"
 
 module RSpec
   module Matchers
@@ -51,6 +52,16 @@ module RSpec
       end
 
       RSpec::Query::NPlusOneMatcher.new
+    end
+
+    # Asserts the block makes the queries recorded in its snapshot file, in
+    # order and values aside. A missing file is written, except in CI;
+    # UPDATE_QUERY_SNAPSHOTS=1 rewrites it.
+    #
+    #   expect { checkout }.to match_query_snapshot
+    #   expect { refund }.to match_query_snapshot("refund")  # a second snapshot in one example
+    def match_query_snapshot(name = nil)
+      RSpec::Query::SnapshotMatcher.new(name)
     end
 
     # Runs the block and returns its RSpec::Query::Queries.

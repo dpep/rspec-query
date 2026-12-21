@@ -86,4 +86,44 @@ RSpec.describe "SQL analysis on #{ActiveRecord::Base.connection.adapter_name}" d
 
     expect(one.fingerprint).to eq two.fingerprint
   end
+
+  describe "an elided INSERT" do
+    let(:model) { Class.new(ActiveRecord::Base) { self.table_name = "gadgets" } }
+
+    before do
+      # as Rails' defaults since 7.0: an INSERT names every column
+      model.partial_inserts = false
+      model.connection.create_table(:gadgets, force: true) { |t| t.string :name }
+    end
+
+    after { model.connection.drop_table(:gadgets) }
+
+    def inserts
+      model.reset_column_information
+      RSpec::Query.capture do
+        model.create!(name: "a")
+        model.insert_all([{ name: "b" }, { name: "c" }])
+      end.map { |query| [query.fingerprint, RSpec::Query::SQL.elide_insert(query.fingerprint)] }.transpose
+    end
+
+    it "is the same after the table gains a column" do
+      fingerprints, elided = inserts
+      model.connection.add_column(:gadgets, :note, :string)
+      wider_fingerprints, wider_elided = inserts
+
+      expect(wider_fingerprints).not_to eq fingerprints
+      expect(wider_elided).to eq elided
+    end
+
+    it "is the same after the table gains a column with a function default" do
+      _, elided = inserts
+      # recreated, since sqlite can't add one to an existing table
+      model.connection.create_table(:gadgets, force: true) do |t|
+        t.string :name
+        t.string :token, default: -> { "(lower('X'))" }
+      end
+
+      expect(inserts.last).to eq elided
+    end
+  end
 end

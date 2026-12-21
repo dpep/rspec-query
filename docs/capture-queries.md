@@ -1,6 +1,6 @@
 # capture_queries
 
-[README](../README.md) · [query](query.md) · [cause_n_plus_one](n-plus-one.md) · [capture_queries](capture-queries.md) · [comparison](comparison.md)
+[README](../README.md) · [query](query.md) · [cause_n_plus_one](n-plus-one.md) · [snapshots](snapshots.md) · [capture_queries](capture-queries.md) · [comparison](comparison.md)
 
 For assertions the matchers don't cover, `capture_queries` runs a block and
 returns its queries:

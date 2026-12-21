@@ -1,6 +1,6 @@
 # Compared with other libraries
 
-[README](../README.md) · [query](query.md) · [cause_n_plus_one](n-plus-one.md) · [capture_queries](capture-queries.md) · [comparison](comparison.md)
+[README](../README.md) · [query](query.md) · [cause_n_plus_one](n-plus-one.md) · [snapshots](snapshots.md) · [capture_queries](capture-queries.md) · [comparison](comparison.md)
 
 rspec-query builds on a lot of good work. Features below are as each project's
 README describes them, as of 2026-12; a dash means the README doesn't offer it.

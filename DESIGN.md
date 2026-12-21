@@ -48,6 +48,10 @@ expect { checkout }.to write_to_database(orders: 1, payments: 1)
 expect { get :index }.not_to cause_n_plus_one
 expect { get :index }.not_to cause_n_plus_one.on(:comments).matching(/post_id/)
 
+# snapshot
+expect { checkout }.to match_query_snapshot
+expect { refund }.to match_query_snapshot("refund")
+
 # raw queries
 queries = capture_queries { checkout }
 expect(queries.tables).to contain_exactly("users", "orders")
@@ -146,6 +150,8 @@ hash, it raises and suggests the hash.
 - Abstract-class and STI-subclass targets.
 - `cause_n_plus_one(targets)`; the error points at `.on`.
 - A value instead of a block (`expect(x).to query`).
+- `not_to match_query_snapshot`: a snapshot already fails on any change.
+- Two snapshots that resolve to one file in a run.
 
 Every refusal says what to write instead.
 
@@ -197,6 +203,65 @@ so a known N+1 can be pinned and its fix noticed. When the listing shows repeats
 that didn't count, the message says why, so it doesn't look like a
 contradiction: "N identical queries came from different call stacks, databases or requests".
 
+### `match_query_snapshot(name = nil)`
+
+The safety net under the matchers: they state rules, a snapshot fails on any
+change and says which query changed. It's `capture` plus a file, with no new
+model:
+
+- **The file** is `Query#fingerprint` per line, in order, with the listing's
+  ` @database` suffix in an app with more than one. Values, call sites and
+  binds are left out: they churn without the queries changing. Order is kept:
+  a reordered block is a different block. The queries are those `capture`
+  keeps, so `RSpec::Query.ignore` applies.
+- **Elided from an INSERT: its column list, rows and `RETURNING`**, as
+  `INSERT INTO "orders" (...) VALUES (?)`. Adding a column to a table must not
+  change the snapshot of code that didn't change, and ActiveRecord fills all
+  three from the table. It names every column (`partial_inserts` is off since
+  7.0's defaults). The rows follow the columns: mysql inlines `NULL`, and
+  `DEFAULT` or `CURRENT_TIMESTAMP` can fill one. `RETURNING` lists each column
+  with a function default on postgres and sqlite. That clause is dropped, not
+  elided, since a table with nothing to return has none. The cost is that an
+  INSERT setting different columns looks the same. `SQL.elide_insert` does it
+  to the fingerprint when the file is rendered; `fingerprint` itself keeps
+  everything, for the N+1 rule.
+- **Kept: everything the code chose.** A row holding a subquery reads other
+  tables. An upsert's conflict target and update list decide which rows change
+  and how, and ActiveRecord builds them from the keys the call passes, not from
+  the table. `RETURNING` on an UPDATE or DELETE, or on an INSERT inside a CTE,
+  was written by hand.
+- **The path** is `spec/query_snapshots/<spec path under spec/, minus
+  _spec.rb>/<slug>.txt`, under the project root `Capture` already finds. The
+  slug is the name if given, else the example's full description: its letters
+  and digits in any script, lowercased, `_` between, composed to NFC. macOS
+  finds a file by either form of an accent and Linux only by the exact bytes,
+  so one form has to be written. A slug that's empty, or over 255 bytes with
+  `.txt`, raises before the block runs. Truncating would let two names meet, and
+  a hash would say nothing in review. One
+  directory, mirroring the spec tree, keeps snapshots out of the spec
+  directories and lets a reviewer see them as a group.
+- **Collisions raise**: each path is claimed by one example per run (a
+  retried example claims again). jest and insta number repeats instead, but a
+  number shifts when calls are reordered, and a name reads better in review.
+- **Writing.** A missing file is written and passes, except when `CI` is set
+  and isn't `0` or `false` (jest's rule); then it fails, so a forgotten commit
+  can't pass. `UPDATE_QUERY_SNAPSHOTS` rewrites any that differ, CI or not. An
+  env var, because RSpec has no hook for a custom CLI flag; scoped to this gem
+  so it doesn't also rewrite another snapshot gem's files.
+- **Every write is announced**, `Wrote` or `Updated`, because a renamed example
+  records whatever it queries now and passes. It goes through
+  `RSpec.configuration.reporter.message`, so each formatter places it: a line in
+  progress and documentation output, an entry in json's `messages`. Printing to
+  stdout would corrupt json. Formatters that drop messages (`failures`) drop it.
+- **The failure** is the whole file as a diff (`-` in the file, `+` made now),
+  then the added queries with their binds, tables and call sites. The rest of
+  the listing would repeat the diff, with `-` as a bullet beside `-` as a
+  removal. A whole-file diff stays short: a snapshot is one block's queries.
+
+`SQL.fingerprint` and `SQL.elide_insert` are the snapshot format: a change to
+either rewrites users' snapshots, so it's a CHANGELOG entry telling them to
+update.
+
 ### `capture_queries { }`
 
 Returns a `Queries`. It's defined on `RSpec::Matchers` next to the matchers, so
@@ -205,9 +270,9 @@ propagates.
 
 ### Not included, and why
 
-- **Snapshots.** They need a file format, an update flow and cleanup, for output
-  that changes whenever Arel does. `Query#fingerprint` is a plain string, so
-  `capture_queries { }.map(&:fingerprint)` pipes into any snapshot gem.
+- **Deleting stale snapshots.** Nothing knows which examples a partial run
+  skipped, so an orphan can't be told from an unrun snapshot. Delete
+  `spec/query_snapshots/` and rerun the suite instead.
 - **Per-operation chains (`.selects`) and `.on` for `query`.** The target
   argument already says which table, and `capture_queries` covers the long tail.
 - **A `model` field.** Derivable from `name` ("User Load"), and a second
@@ -505,17 +570,18 @@ its `database`, the name of its pool's db config.
 ```
 lib/rspec-query.rb                  require "rspec/query"
 lib/rspec/query.rb                  requires; ignore, capture, table_name, same_table?; ignore scope hooks
-lib/rspec/query/sql.rb              SQL.tables / write_tables / operation / fingerprint / strip_comments
+lib/rspec/query/sql.rb              SQL.tables / write_tables / operation / fingerprint / elide_insert / strip_comments
 lib/rspec/query/query.rb            Query (Data.define), from_payload
 lib/rspec/query/queries.rb          Queries collection, n_plus_ones
 lib/rspec/query/capture.rb          subscription, ignore filter, cleaner, materialize
 lib/rspec/query/formatter.rb        failure listing
 lib/rspec/query/query_matcher.rb    query / make_queries / only_query / write_to_database
 lib/rspec/query/n_plus_one_matcher.rb
+lib/rspec/query/snapshot_matcher.rb match_query_snapshot: file path, claims, diff
 lib/rspec/query/matchers.rb         RSpec::Matchers DSL methods, capture_queries, CapybaraQuery
 ```
 
-Two matcher classes and no base class. They share the block protocol and a few
+Three matcher classes and no base class. They share the block protocol and a few
 `QueryMatcher` class methods (`key`, `hit?`, `require_block!`), which is cheaper
 than an abstraction. `QueryMatcher` holds the target grammar, counts,
 exclusivity and the write scope: the gem's essential surface, in one file.

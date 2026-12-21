@@ -159,7 +159,7 @@ module RSpec
           parent[2] ||= text == "?"
         end
 
-        squash_values(out).each_with_index.map { |(text, space), i| i > 0 && space ? " #{text}" : text }.join
+        join(squash_values(out))
       end
 
       # A minus that touches the number or placeholder after it, and not the
@@ -191,6 +191,91 @@ module RSpec
         result
       end
       private_class_method :squash_values
+
+      # A fingerprint with each INSERT's column list as (...), its rows as one
+      # (?) and no RETURNING, so a new column in the table doesn't change it. A
+      # row with a subquery is kept: it reads other tables.
+      def elide_insert(fingerprint)
+        tokens = lex(fingerprint).tokens
+        tokens = drop_returning(tokens) if operation(fingerprint) == :insert
+        out = [] # [text, space before]
+        i = 0
+        while (t = tokens[i])
+          open = word?(t, "INTO") ? insert_columns(tokens, i) : nil
+          close = open && closing_paren(tokens, open)
+          unless close
+            out << [t.raw, t.space]
+            i += 1
+            next
+          end
+
+          out.concat(tokens[i...open].map { |token| [token.raw, token.space] }, [["(...)", tokens[open].space]])
+          i = close + 1
+          # postgres: OVERRIDING SYSTEM VALUE
+          values = word?(tokens[i], "OVERRIDING") ? i + 3 : i
+          next unless word?(tokens[values], "VALUES")
+
+          out.concat(tokens[i..values].map { |token| [token.raw, token.space] })
+          i, rows = elided_rows(tokens, values + 1)
+          out << [rows, true] unless rows.empty?
+        end
+
+        join(out)
+      end
+
+      # Without the statement's own RETURNING clause, which runs to its end. One
+      # in a CTE stays: the statement reads it.
+      def drop_returning(tokens)
+        depth = 0
+        dropping = false
+        tokens.reject do |t|
+          depth += 1 if punct?(t, "(")
+          depth -= 1 if punct?(t, ")")
+          dropping = false if punct?(t, ";")
+          dropping ||= depth.zero? && word?(t, "RETURNING")
+        end
+      end
+      private_class_method :drop_returning
+
+      # The index of the paren opening INTO's column list, if it has one: after
+      # the table and any alias, and not around a query or empty.
+      def insert_columns(tokens, into)
+        i = into + 1
+        i += 1 while name?(tokens[i]) || punct?(tokens[i], ".") || word?(tokens[i], "AS")
+        i if i > into + 1 && punct?(tokens[i], "(") && name?(tokens[i + 1])
+      end
+      private_class_method :insert_columns
+
+      # The rows from token i on, alike ones once, and the index after them.
+      def elided_rows(tokens, i)
+        rows = []
+        while punct?(tokens[i], "(") && (close = closing_paren(tokens, i))
+          row = tokens[i..close]
+          rows << (row.any? { |t| word?(t, "SELECT") } ? join(row.map { |t| [t.raw, t.space] }) : "(?)")
+          i = close + 1
+          break unless punct?(tokens[i], ",")
+
+          i += 1
+        end
+        [i, rows.uniq.join(", ")]
+      end
+      private_class_method :elided_rows
+
+      def closing_paren(tokens, open)
+        depth = 0
+        (open...tokens.size).find do |i|
+          depth += 1 if punct?(tokens[i], "(")
+          depth -= 1 if punct?(tokens[i], ")")
+          depth.zero?
+        end
+      end
+      private_class_method :closing_paren
+
+      # [text, space before] pairs as one line
+      def join(parts)
+        parts.each_with_index.map { |(text, space), i| i > 0 && space ? " #{text}" : text }.join
+      end
+      private_class_method :join
 
       # The SQL with comments removed and string literals left as they are.
       # A comment is removed only when every reading sees it.

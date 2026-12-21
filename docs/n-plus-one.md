@@ -1,6 +1,6 @@
 # cause_n_plus_one
 
-[README](../README.md) · [query](query.md) · [cause_n_plus_one](n-plus-one.md) · [capture_queries](capture-queries.md) · [comparison](comparison.md)
+[README](../README.md) · [query](query.md) · [cause_n_plus_one](n-plus-one.md) · [snapshots](snapshots.md) · [capture_queries](capture-queries.md) · [comparison](comparison.md)
 
 ```ruby
 expect { User.all.each { |user| user.posts.to_a } }.not_to cause_n_plus_one
