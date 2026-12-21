@@ -12,6 +12,7 @@ module RSpec
       # RubyGems' install layout, gems/<name>-<version>/, under any prefix
       INSTALLED_GEM = %r{/gems/[^/]+-\d[^/]*/}
       IGNORABLE = %i[schema transaction cached].freeze
+      UNCOUNTED = :rspec_query_uncounted
 
       # Keeps app and spec frames. BacktraceCleaner.new already silences gems,
       # stdlib and <internal:>; Rails.backtrace_cleaner would also drop spec/.
@@ -43,7 +44,7 @@ module RSpec
         queries = []
         mutex = Mutex.new
         callback = lambda do |*, payload|
-          next if ignored?(payload, ignore)
+          next if ActiveSupport::IsolatedExecutionState[UNCOUNTED] || ignored?(payload, ignore)
 
           query = Query.from_payload(payload, backtrace:, run: executor_run)
           mutex.synchronize { queries << query }
@@ -51,6 +52,15 @@ module RSpec
 
         ActiveSupport::Notifications.subscribed(callback, "sql.active_record", &block)
         Queries.new(mutex.synchronize { queries.dup })
+      end
+
+      # Hides this gem's own queries from a capture around them, whatever it
+      # ignores: a compound runs one matcher inside another's block.
+      def uncounted
+        ActiveSupport::IsolatedExecutionState[UNCOUNTED] = true
+        yield
+      ensure
+        ActiveSupport::IsolatedExecutionState.delete(UNCOUNTED)
       end
 
       # A lazy BEGIN/SAVEPOINT opened before the block would otherwise fire on

@@ -36,6 +36,7 @@ module RSpec
 
       def touching(target)
         table = RSpec::Query.table(target)
+        TableNames.refuse_typos!([table], @queries)
         narrow(@queries.select { |q| q.touches?(table, writes: @writes) })
       end
 

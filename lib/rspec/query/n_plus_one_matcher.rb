@@ -68,6 +68,7 @@ module RSpec
 
       def find_groups(block)
         @queries = RSpec::Query.capture(&block)
+        TableNames.refuse_typos!(@targets + @excepts, @queries)
         @all_groups = @queries.n_plus_ones
         @groups = @all_groups.select { |group| wanted?(group) }
         @groups.any?

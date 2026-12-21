@@ -38,6 +38,22 @@ target matches the SQL itself if you need to work around one.
 A bare name matches any schema's table: `query(:users)` matches `public.users`,
 and the reverse. Two different schemas never match.
 
+A table name with a typo would make `not_to` pass whatever the block does, so
+one that's close to a real table but isn't one raises:
+`there's no "order" table; did you mean :orders?`. So does a String that's SQL,
+such as `"INSERT INTO"`; use a `Regexp` or [`.matching`](#narrowing-with-matching)
+for those. A name close to no table is allowed, so you can forbid a table you've
+dropped. If a dropped table's name is too close to a real one, use a `Regexp`:
+
+```ruby
+expect { checkout }.not_to query(:legacy_orders)  # no such table, and none like it
+expect { checkout }.not_to query(/\border\b/)     # one letter from orders
+```
+
+The check lists tables over connections the example already has open. It's
+skipped when that can't cover every database in the app: one is unused so far,
+or its transaction has failed.
+
 A model target needs its own table. An abstract class raises, and so does an
 STI subclass, whose queries look the same as its parent's. Target the table or
 the STI base class instead.

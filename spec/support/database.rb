@@ -7,7 +7,7 @@ ActiveRecord::Base.configurations = {
     "primary" => ENV.fetch("DATABASE_URL") { { "adapter" => "sqlite3", "database" => ":memory:" } }
       .then { |config| config.is_a?(String) ? { "url" => config } : config },
     "animals" => { "adapter" => "sqlite3", "database" => ":memory:" },
-    "animals_replica" => { "adapter" => "sqlite3", "database" => ":memory:" },
+    "animals_replica" => { "adapter" => "sqlite3", "database" => ":memory:", "replica" => true },
   },
 }
 ActiveRecord::Base.establish_connection(:primary)
