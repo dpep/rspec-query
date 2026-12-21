@@ -70,6 +70,9 @@ it:
 expect { User.all.each { |user| user.posts.to_a } }.to cause_n_plus_one.on(Post)
 ```
 
+When it fails because no query repeated, the N+1 is likely fixed: remove the
+pin, or change it to `not_to` to keep it fixed.
+
 
 ## Threads, requests and jobs
 

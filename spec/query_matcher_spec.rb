@@ -111,6 +111,29 @@ RSpec.describe RSpec::Query::QueryMatcher do
     end
   end
 
+  describe "rspec-mocks' count words" do
+    it "are accepted wherever a count is chained" do
+      stub_capture(orders, orders, orders)
+      expect {}.to query(:orders).thrice
+      expect {}.to query(:orders).exactly(:thrice)
+      expect {}.to query(:orders).at_least(:twice)
+      expect {
+        expect {}.to query(:orders).at_most(:once)
+      }.to fail_including('expected block to query "orders" at most 1 time')
+    end
+
+    it "read as written in a refusal" do
+      expect { query.at_least(:once).at_most(3) }.to raise_error(
+        ArgumentError, "query already has a count, at_least(:once); use one count: `between(1..3)`",
+      )
+    end
+
+    it "include time, for a count of one" do
+      stub_capture(orders)
+      expect {}.to query(:orders).exactly(1).time
+    end
+  end
+
   describe "query(t1, t2)" do
     it "passes when each table is touched" do
       stub_capture(users, orders)
@@ -567,6 +590,7 @@ RSpec.describe RSpec::Query::QueryMatcher do
       expect { query.exactly("2") }.to raise_error(ArgumentError, /non-negative Integer, got "2"/)
       expect { query.exactly(2..3) }.to raise_error(ArgumentError, "count must be a non-negative Integer, got 2..3; for a range, use `between(2..3)`")
       expect { query.at_least(-1) }.to raise_error(ArgumentError, /non-negative Integer/)
+      expect { query.exactly(:many) }.to raise_error(ArgumentError, /non-negative Integer, got :many/)
       expect { query(users: "1") }.to raise_error(ArgumentError, /count for :users .* got "1"/)
       expect { query(users: 1.5..) }.to raise_error(ArgumentError, /count for :users/)
     end

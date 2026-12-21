@@ -7,6 +7,9 @@ module RSpec
     class QueryMatcher
       include RSpec::Matchers::Composable
 
+      # as in rspec-mocks: at_least(:once)
+      COUNT_WORDS = { once: 1, twice: 2, thrice: 3 }.freeze
+
       # A target's key: a Regexp stays a pattern; anything else is a Table.
       def self.key(target)
         target.is_a?(Regexp) ? target : RSpec::Query.table(target)
@@ -62,6 +65,7 @@ module RSpec
 
       def once = exactly(1)
       def twice = exactly(2)
+      def thrice = exactly(3)
       def exactly(count) = set_count(integer!(count), "exactly(#{count.inspect})")
       def at_least(count) = set_count(integer!(count).., "at_least(#{count.inspect})")
       def at_most(count) = set_count(0..integer!(count), "at_most(#{count.inspect})")
@@ -84,6 +88,7 @@ module RSpec
 
       # syntactic sugar: exactly(n).times
       def times = self
+      alias_method :time, :times
 
       # Narrows to queries whose SQL matches: a Regexp, or a String substring.
       def matching(pattern)
@@ -206,6 +211,7 @@ module RSpec
       end
 
       def integer!(count)
+        count = COUNT_WORDS.fetch(count, count)
         return count if count.is_a?(Integer) && count >= 0
 
         hint = "; for a range, use `between(#{count.inspect})`" if count.is_a?(Range)

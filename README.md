@@ -205,6 +205,29 @@ collection and each query offer.
 expect { checkout }.to query(:users).and write_to_database(:payments)
 ```
 
+With `change`, put the query matcher first. RSpec runs the first matcher
+closest to the block, so in the other order the queries `change` makes to read
+its value count too:
+
+```ruby
+expect { checkout }.to query(:orders).twice.and change(Order, :count).by(1)
+```
+
+RSpec doesn't support `not_to` with `.and`. Define a negated matcher and use it
+with `to`:
+
+```ruby
+RSpec::Matchers.define_negated_matcher :not_query, :query
+
+RSpec.describe "checkout" do
+  let!(:user) { User.create!(name: "ada") }
+
+  it "reads the user and leaves posts alone" do
+    expect { checkout }.to query(:users).and not_query(:posts)
+  end
+end
+```
+
 
 ## Failure messages
 
