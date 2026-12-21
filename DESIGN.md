@@ -214,9 +214,28 @@ model:
   binds are left out: they churn without the queries changing. Order is kept:
   a reordered block is a different block. The queries are those `capture`
   keeps, so `RSpec::Query.ignore` applies.
+- **Elided: an INSERT's column list and rows**, as `(...) VALUES (?)`. Rails
+  names every column of the table (`partial_inserts` is off since 7.0's
+  defaults), so a migration would otherwise fail snapshots of code that didn't
+  change. The rows go too: mysql inlines `NULL`, and `DEFAULT` or
+  `CURRENT_TIMESTAMP` can fill a column, so a row's shape follows the columns.
+  The cost is that an INSERT setting different columns looks the same.
+  `SQL.elide_insert_columns` does it to the fingerprint when the file is
+  rendered; `fingerprint` itself keeps the columns, for the N+1 rule.
+- **Kept: everything the code chose.** A row holding a subquery reads other
+  tables. An upsert's conflict target and update list decide which rows change
+  and how, and ActiveRecord builds them from the keys the call passes, not from
+  the table. `RETURNING` is kept as well, though Rails adds a column with a
+  function default to it (postgres, sqlite), so that one kind of migration does
+  change the line.
 - **The path** is `spec/query_snapshots/<spec path under spec/, minus
   _spec.rb>/<slug>.txt`, under the project root `Capture` already finds. The
-  slug is the name if given, else the example's full description. One
+  slug is the name if given, else the example's full description: its letters
+  and digits in any script, lowercased, `_` between, composed to NFC. macOS
+  finds a file by either form of an accent and Linux only by the exact bytes,
+  so one form has to be written. A slug that's empty, or over 255 bytes with
+  `.txt`, raises before the block runs. Truncating would let two names meet, and
+  a hash would say nothing in review. One
   directory, mirroring the spec tree, keeps snapshots out of the spec
   directories and lets a reviewer see them as a group.
 - **Collisions raise**: each path is claimed by one example per run (a
@@ -227,12 +246,19 @@ model:
   can't pass. `UPDATE_QUERY_SNAPSHOTS` rewrites any that differ, CI or not. An
   env var, because RSpec has no hook for a custom CLI flag; scoped to this gem
   so it doesn't also rewrite another snapshot gem's files.
+- **Every write is announced**, `Wrote` or `Updated`, because a renamed example
+  records whatever it queries now and passes. It goes through
+  `RSpec.configuration.reporter.message`, so each formatter places it: a line in
+  progress and documentation output, an entry in json's `messages`. Printing to
+  stdout would corrupt json. Formatters that drop messages (`failures`) drop it.
 - **The failure** is the whole file as a diff (`-` in the file, `+` made now),
-  then the listing with added queries marked. A whole-file diff stays short:
-  a snapshot is one block's queries.
+  then the added queries with their binds, tables and call sites. The rest of
+  the listing would repeat the diff, with `-` as a bullet beside `-` as a
+  removal. A whole-file diff stays short: a snapshot is one block's queries.
 
-`SQL.fingerprint` is part of the snapshot format: a change to it rewrites
-users' snapshots, so it's a CHANGELOG entry telling them to update.
+`SQL.fingerprint` and `SQL.elide_insert_columns` are the snapshot format: a
+change to either rewrites users' snapshots, so it's a CHANGELOG entry telling
+them to update.
 
 ### `capture_queries { }`
 
@@ -542,7 +568,7 @@ its `database`, the name of its pool's db config.
 ```
 lib/rspec-query.rb                  require "rspec/query"
 lib/rspec/query.rb                  requires; ignore, capture, table_name, same_table?; ignore scope hooks
-lib/rspec/query/sql.rb              SQL.tables / write_tables / operation / fingerprint / strip_comments
+lib/rspec/query/sql.rb              SQL.tables / write_tables / operation / fingerprint / elide_insert_columns / strip_comments
 lib/rspec/query/query.rb            Query (Data.define), from_payload
 lib/rspec/query/queries.rb          Queries collection, n_plus_ones
 lib/rspec/query/capture.rb          subscription, ignore filter, cleaner, materialize

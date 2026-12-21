@@ -210,7 +210,8 @@ expect { checkout }.to query(:users).and write_to_database(:payments)
 
 Every failure lists all the queries the block made, marking the ones behind the
 failure with `*`. With several targets or `only_query`, a per-target summary
-comes first.
+comes first. A changed snapshot shows [a diff](docs/snapshots.md#when-it-fails)
+instead.
 
 ```ruby
 expect { checkout }.to only_query(users: 1, orders: 1)
