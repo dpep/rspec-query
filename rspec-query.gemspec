@@ -4,7 +4,7 @@ Gem::Specification.new do |s|
   s.name        = "rspec-query"
   s.version     = RSpec::Query::VERSION
   s.authors     = ["Daniel Pepper"]
-  s.description = "RSpec matchers for ActiveRecord queries: which tables a block touches, how often, and whether it has an N+1"
+  s.description = "RSpec matchers for ActiveRecord queries: which tables a block touches, how often, and whether it has an N+1, plus query snapshots"
   s.files       = `git ls-files * ':!:spec' ':!:gemfiles'`.split("\n")
   s.homepage    = "https://github.com/dpep/rspec-query"
   s.license     = "MIT"

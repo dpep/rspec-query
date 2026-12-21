@@ -1,4 +1,4 @@
-## Unreleased
+## 0.2.1 (2026-12-21)
 - a mistyped table name raises: `not_to query(:order)` says `there's no "order" table; did you mean :orders?`. It covers every matcher, chain and hash key that takes a table, and `Queries#touching`. **A spec that passed only because of a mistyped table name can now fail.** Fix the name, then check that the spec still passes: with the typo, it wasn't testing anything. To target a missing table whose name is close to a real one, use a Regexp, as in `query(/\border\b/)`. Names close to no table, and schema-qualified names, are allowed
 - a String target that's SQL rather than a table name (`"INSERT INTO"`, `"COUNT(*)"`, `"DELETE"`) raises: use a Regexp or `.matching`
 - `match_query_snapshot` records a block's queries, values stripped, to a file under `spec/query_snapshots/`, and fails with a diff when one is added, removed, changed or reordered. Commit the files, and rerun with `UPDATE_QUERY_SNAPSHOTS=1` to accept a change. A missing snapshot is written locally but fails when `CI` is set, so commit new ones before pushing. See the [snapshot guide](docs/snapshots.md)
