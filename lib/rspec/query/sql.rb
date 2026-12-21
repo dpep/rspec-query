@@ -192,11 +192,12 @@ module RSpec
       end
       private_class_method :squash_values
 
-      # A fingerprint with each INSERT's column list as (...) and its rows as
-      # one (?), so a new column in the table doesn't change it. A row with a
-      # subquery is kept: it reads other tables.
-      def elide_insert_columns(fingerprint)
+      # A fingerprint with each INSERT's column list as (...), its rows as one
+      # (?) and no RETURNING, so a new column in the table doesn't change it. A
+      # row with a subquery is kept: it reads other tables.
+      def elide_insert(fingerprint)
         tokens = lex(fingerprint).tokens
+        tokens = drop_returning(tokens) if operation(fingerprint) == :insert
         out = [] # [text, space before]
         i = 0
         while (t = tokens[i])
@@ -221,6 +222,20 @@ module RSpec
 
         join(out)
       end
+
+      # Without the statement's own RETURNING clause, which runs to its end. One
+      # in a CTE stays: the statement reads it.
+      def drop_returning(tokens)
+        depth = 0
+        dropping = false
+        tokens.reject do |t|
+          depth += 1 if punct?(t, "(")
+          depth -= 1 if punct?(t, ")")
+          dropping = false if punct?(t, ";")
+          dropping ||= depth.zero? && word?(t, "RETURNING")
+        end
+      end
+      private_class_method :drop_returning
 
       # The index of the paren opening INTO's column list, if it has one: after
       # the table and any alias, and not around a query or empty.

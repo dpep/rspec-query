@@ -103,7 +103,7 @@ RSpec.describe "SQL analysis on #{ActiveRecord::Base.connection.adapter_name}" d
       RSpec::Query.capture do
         model.create!(name: "a")
         model.insert_all([{ name: "b" }, { name: "c" }])
-      end.map { |query| [query.fingerprint, RSpec::Query::SQL.elide_insert_columns(query.fingerprint)] }.transpose
+      end.map { |query| [query.fingerprint, RSpec::Query::SQL.elide_insert(query.fingerprint)] }.transpose
     end
 
     it "is the same after the table gains a column" do
@@ -113,6 +113,17 @@ RSpec.describe "SQL analysis on #{ActiveRecord::Base.connection.adapter_name}" d
 
       expect(wider_fingerprints).not_to eq fingerprints
       expect(wider_elided).to eq elided
+    end
+
+    it "is the same after the table gains a column with a function default" do
+      _, elided = inserts
+      # recreated, since sqlite can't add one to an existing table
+      model.connection.create_table(:gadgets, force: true) do |t|
+        t.string :name
+        t.string :token, default: -> { "(lower('X'))" }
+      end
+
+      expect(inserts.last).to eq elided
     end
   end
 end

@@ -214,20 +214,22 @@ model:
   binds are left out: they churn without the queries changing. Order is kept:
   a reordered block is a different block. The queries are those `capture`
   keeps, so `RSpec::Query.ignore` applies.
-- **Elided: an INSERT's column list and rows**, as `(...) VALUES (?)`. Rails
-  names every column of the table (`partial_inserts` is off since 7.0's
-  defaults), so a migration would otherwise fail snapshots of code that didn't
-  change. The rows go too: mysql inlines `NULL`, and `DEFAULT` or
-  `CURRENT_TIMESTAMP` can fill a column, so a row's shape follows the columns.
-  The cost is that an INSERT setting different columns looks the same.
-  `SQL.elide_insert_columns` does it to the fingerprint when the file is
-  rendered; `fingerprint` itself keeps the columns, for the N+1 rule.
+- **Elided from an INSERT: its column list, rows and `RETURNING`**, as
+  `INSERT INTO "orders" (...) VALUES (?)`. Adding a column to a table must not
+  change the snapshot of code that didn't change, and ActiveRecord fills all
+  three from the table. It names every column (`partial_inserts` is off since
+  7.0's defaults). The rows follow the columns: mysql inlines `NULL`, and
+  `DEFAULT` or `CURRENT_TIMESTAMP` can fill one. `RETURNING` lists each column
+  with a function default on postgres and sqlite. That clause is dropped, not
+  elided, since a table with nothing to return has none. The cost is that an
+  INSERT setting different columns looks the same. `SQL.elide_insert` does it
+  to the fingerprint when the file is rendered; `fingerprint` itself keeps
+  everything, for the N+1 rule.
 - **Kept: everything the code chose.** A row holding a subquery reads other
   tables. An upsert's conflict target and update list decide which rows change
   and how, and ActiveRecord builds them from the keys the call passes, not from
-  the table. `RETURNING` is kept as well, though Rails adds a column with a
-  function default to it (postgres, sqlite), so that one kind of migration does
-  change the line.
+  the table. `RETURNING` on an UPDATE or DELETE, or on an INSERT inside a CTE,
+  was written by hand.
 - **The path** is `spec/query_snapshots/<spec path under spec/, minus
   _spec.rb>/<slug>.txt`, under the project root `Capture` already finds. The
   slug is the name if given, else the example's full description: its letters
@@ -256,9 +258,9 @@ model:
   the listing would repeat the diff, with `-` as a bullet beside `-` as a
   removal. A whole-file diff stays short: a snapshot is one block's queries.
 
-`SQL.fingerprint` and `SQL.elide_insert_columns` are the snapshot format: a
-change to either rewrites users' snapshots, so it's a CHANGELOG entry telling
-them to update.
+`SQL.fingerprint` and `SQL.elide_insert` are the snapshot format: a change to
+either rewrites users' snapshots, so it's a CHANGELOG entry telling them to
+update.
 
 ### `capture_queries { }`
 
@@ -568,7 +570,7 @@ its `database`, the name of its pool's db config.
 ```
 lib/rspec-query.rb                  require "rspec/query"
 lib/rspec/query.rb                  requires; ignore, capture, table_name, same_table?; ignore scope hooks
-lib/rspec/query/sql.rb              SQL.tables / write_tables / operation / fingerprint / elide_insert_columns / strip_comments
+lib/rspec/query/sql.rb              SQL.tables / write_tables / operation / fingerprint / elide_insert / strip_comments
 lib/rspec/query/query.rb            Query (Data.define), from_payload
 lib/rspec/query/queries.rb          Queries collection, n_plus_ones
 lib/rspec/query/capture.rb          subscription, ignore filter, cleaner, materialize

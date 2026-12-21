@@ -20,8 +20,8 @@ for that example in `spec/services/checkout_spec.rb`:
 
 ```
 SELECT "users".* FROM "users" WHERE "users"."id" = ? LIMIT ?
-INSERT INTO "orders" (...) VALUES (?) RETURNING "id"
-INSERT INTO "payments" (...) VALUES (?) RETURNING "id"
+INSERT INTO "orders" (...) VALUES (?)
+INSERT INTO "payments" (...) VALUES (?)
 UPDATE "orders" SET "status" = ? WHERE "orders"."id" = ?
 ```
 
@@ -50,8 +50,8 @@ then each added query with its binds and call site:
 expected block to match the query snapshot spec/query_snapshots/services/checkout/checkout_charges_the_card.txt
  SELECT "users".* FROM "users" WHERE "users"."id" = ? LIMIT ?
 +SELECT COUNT(*) FROM "orders" WHERE "orders"."user_id" = ? AND "orders"."status" = ?
- INSERT INTO "orders" (...) VALUES (?) RETURNING "id"
- INSERT INTO "payments" (...) VALUES (?) RETURNING "id"
+ INSERT INTO "orders" (...) VALUES (?)
+ INSERT INTO "payments" (...) VALUES (?)
  UPDATE "orders" SET "status" = ? WHERE "orders"."id" = ?
 Queries added:
   * SELECT COUNT(*) FROM "orders" WHERE "orders"."user_id" = ? AND "orders"."status" = ?  [1, "pending"]  (orders)
@@ -91,16 +91,13 @@ The queries are the ones the [matchers count](query.md#what-counts): ignored
 queries (transactions, schema lookups and query-cache hits, by default) are
 left out, and setup inside the block is in.
 
-An INSERT's columns are left out: `(...)` stands for the list and `(?)` for the
-rows. Rails names every column of the table in an INSERT, so a migration that
-adds one would otherwise fail the snapshots of code that didn't change. It also
-means a snapshot can't tell you an INSERT sets different columns; assert that
-with [`capture_queries`](capture-queries.md) or on the record. The rest of the
-statement is kept, including a subquery among the values and the columns an
-upsert updates.
-
-A new column with a function for its default, such as `gen_random_uuid()`, does
-change the INSERT on postgres and sqlite: Rails adds it to `RETURNING`.
+An INSERT's columns are left out: `(...)` stands for the list, `(?)` for the
+rows, and any `RETURNING` is dropped. Rails fills all three from the table, so a
+migration that adds a column would otherwise fail the snapshots of code that
+didn't change. It also means a snapshot can't tell you an INSERT sets different
+columns; assert that with [`capture_queries`](capture-queries.md) or on the
+record. The rest of the statement is kept, including a subquery among the values
+and the columns an upsert updates.
 
 Queries from other threads count too, and their order against the example's
 own isn't fixed. Snapshot blocks whose queries all run on the example's thread;

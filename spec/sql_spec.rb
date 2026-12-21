@@ -460,12 +460,12 @@ RSpec.describe RSpec::Query::SQL do
     end
   end
 
-  describe "elide_insert_columns" do
-    def elide(sql) = described_class.elide_insert_columns(described_class.fingerprint(sql))
+  describe "elide_insert" do
+    def elide(sql) = described_class.elide_insert(described_class.fingerprint(sql))
 
     {
-      "sqlite" => ['INSERT INTO "orders" ("user_id", "total") VALUES (?, ?) RETURNING "id"', 'INSERT INTO "orders" (...) VALUES (?) RETURNING "id"'],
-      "postgres" => ['INSERT INTO "shop"."orders" ("user_id", "total") VALUES ($1, $2) RETURNING "id", "token"', 'INSERT INTO "shop"."orders" (...) VALUES (?) RETURNING "id", "token"'],
+      "sqlite" => ['INSERT INTO "orders" ("user_id", "total") VALUES (?, ?) RETURNING "id"', 'INSERT INTO "orders" (...) VALUES (?)'],
+      "postgres" => ['INSERT INTO "shop"."orders" ("user_id", "total") VALUES ($1, $2) RETURNING "id", "token"', 'INSERT INTO "shop"."orders" (...) VALUES (?)'],
       "mysql, whose inlined values include NULL" => ["INSERT INTO `orders` (`user_id`, `note`) VALUES (1, NULL)", "INSERT INTO `orders` (...) VALUES (?)"],
       "quoted names holding parens" => ['INSERT INTO "a (b)" ("c)", "d") VALUES (1, 2)', 'INSERT INTO "a (b)" (...) VALUES (?)'],
       "one column" => ['INSERT INTO "users" ("name") VALUES (?)', 'INSERT INTO "users" (...) VALUES (?)'],
@@ -476,15 +476,22 @@ RSpec.describe RSpec::Query::SQL do
         "INSERT INTO t (a, b) VALUES (1, (SELECT MAX(id) FROM users)), (2, 3)", "INSERT INTO t (...) VALUES (?, (SELECT MAX(id) FROM users)), (?)",
       ],
       "INSERT ... SELECT" => ["INSERT INTO t (a, b) SELECT a, b FROM s WHERE a = 1", "INSERT INTO t (...) SELECT a, b FROM s WHERE a = ?"],
+      "INSERT ... SELECT ... RETURNING" => ["INSERT INTO t (a) SELECT a FROM s WHERE a = 1 RETURNING id, a", "INSERT INTO t (...) SELECT a FROM s WHERE a = ?"],
+      "RETURNING up to the next statement" => ["INSERT INTO t (a) VALUES (1) RETURNING (id); SELECT 1", "INSERT INTO t (...) VALUES (?); SELECT ?"],
+      "RETURNING after no columns" => ['INSERT INTO "t" DEFAULT VALUES RETURNING "id"', 'INSERT INTO "t" DEFAULT VALUES'],
+      "RETURNING but not the word in a value or a quoted name" => [
+        %q(INSERT INTO "returning" ("returning") SELECT "returning" FROM "s" WHERE a = 'x RETURNING y' AND b = 1 RETURNING "returning"),
+        'INSERT INTO "returning" (...) SELECT "returning" FROM "s" WHERE a = ? AND b = ?',
+      ],
       "a skipped duplicate" => ["INSERT IGNORE INTO `t` (`a`) VALUES (1)", "INSERT IGNORE INTO `t` (...) VALUES (?)"],
       "an alias and OVERRIDING" => ["INSERT INTO t AS x (a) OVERRIDING SYSTEM VALUE VALUES (1)", "INSERT INTO t AS x (...) OVERRIDING SYSTEM VALUE VALUES (?)"],
-      "an insert in a CTE" => [
-        "WITH n AS (INSERT INTO t (a, b) VALUES (1, 2) RETURNING id) INSERT INTO s (c) SELECT id FROM n",
+      "an insert in a CTE, keeping the RETURNING the statement reads" => [
+        "WITH n AS (INSERT INTO t (a, b) VALUES (1, 2) RETURNING id) INSERT INTO s (c) SELECT id FROM n RETURNING id",
         "WITH n AS (INSERT INTO t (...) VALUES (?) RETURNING id) INSERT INTO s (...) SELECT id FROM n",
       ],
       "ON CONFLICT, keeping what decides and does the update" => [
         'INSERT INTO "t" ("id","a") VALUES (1, 2) ON CONFLICT ("id") DO UPDATE SET "a"=excluded."a" RETURNING "id"',
-        'INSERT INTO "t" (...) VALUES (?) ON CONFLICT ("id") DO UPDATE SET "a"=excluded."a" RETURNING "id"',
+        'INSERT INTO "t" (...) VALUES (?) ON CONFLICT ("id") DO UPDATE SET "a"=excluded."a"',
       ],
       "ON DUPLICATE KEY UPDATE, keeping the update" => [
         "INSERT INTO `t` (`id`,`a`) VALUES (1, 2) AS `t_values` ON DUPLICATE KEY UPDATE `a`=`t_values`.`a`, `b`=VALUES(`b`)",
@@ -496,7 +503,9 @@ RSpec.describe RSpec::Query::SQL do
 
     it "leaves every other statement as it is" do
       [
-        'INSERT INTO "t" DEFAULT VALUES RETURNING "id"',
+        'UPDATE "t" SET "a" = ? WHERE "id" = ? RETURNING "a"',
+        'DELETE FROM "t" WHERE "id" = ? RETURNING "a"',
+        'WITH n AS (INSERT INTO t (...) VALUES (?) RETURNING id) SELECT id FROM n',
         "INSERT INTO `t` () VALUES ()",
         "INSERT INTO t (SELECT a, b FROM s)",
         "INSERT INTO t VALUES (?)",
@@ -553,7 +562,7 @@ RSpec.describe RSpec::Query::SQL do
         expect { described_class.tables(sql) }.not_to raise_error, sql
         expect { described_class.operation(sql) }.not_to raise_error, sql
         expect { described_class.fingerprint(sql) }.not_to raise_error, sql
-        expect { described_class.elide_insert_columns(sql) }.not_to raise_error, sql
+        expect { described_class.elide_insert(sql) }.not_to raise_error, sql
         expect { described_class.strip_comments(sql) }.not_to raise_error, sql
         expect { described_class.write_tables(sql) }.not_to raise_error, sql
       end

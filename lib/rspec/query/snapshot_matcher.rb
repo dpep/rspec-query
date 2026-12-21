@@ -37,7 +37,7 @@ module RSpec
         claim!
         @queries = RSpec::Query.capture(&block)
         databases = Formatter.several_databases?
-        @actual = @queries.map { |query| Formatter.with_database(SQL.elide_insert_columns(query.fingerprint), query, databases) }
+        @actual = @queries.map { |query| Formatter.with_database(SQL.elide_insert(query.fingerprint), query, databases) }
         @expected = path.read(encoding: Encoding::UTF_8).lines(chomp: true) if path.exist?
         return true if @actual == @expected
         return false unless write?
