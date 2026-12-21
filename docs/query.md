@@ -38,21 +38,28 @@ target matches the SQL itself if you need to work around one.
 A bare name matches any schema's table: `query(:users)` matches `public.users`,
 and the reverse. Two different schemas never match.
 
-A table name with a typo would make `not_to` pass whatever the block does, so
-one that's close to a real table but isn't one raises:
-`there's no "order" table; did you mean :orders?`. So does a String that's SQL,
-such as `"INSERT INTO"`; use a `Regexp` or [`.matching`](#narrowing-with-matching)
-for those. A name close to no table is allowed, so you can forbid a table you've
-dropped. If a dropped table's name is too close to a real one, use a `Regexp`:
+### Mistyped tables
+
+A name that's close to a real table but isn't one raises, so a typo can't make
+`not_to` pass: `there's no "order" table; did you mean :orders?`. That goes for
+table names in every matcher, `.on`, `.except` and `touching`.
+
+A name close to no table is allowed, so you can forbid a table you've dropped.
+If its name is too close to a real one, use a `Regexp`:
 
 ```ruby
 expect { checkout }.not_to query(:legacy_orders)  # no such table, and none like it
 expect { checkout }.not_to query(/\border\b/)     # one letter from orders
 ```
 
-The check lists tables over connections the example already has open. It's
-skipped when that can't cover every database in the app: one is unused so far,
-or its transaction has failed.
+Schema-qualified names aren't checked. Nor is any name when the example's open
+connections can't list every database's tables: one is unused so far, or its
+transaction has failed.
+
+A String that's SQL, such as `"INSERT INTO"`, raises too. Use a `Regexp` or
+[`.matching`](#narrowing-with-matching).
+
+### Models and multiple databases
 
 A model target needs its own table. An abstract class raises, and so does an
 STI subclass, whose queries look the same as its parent's. Target the table or
@@ -68,19 +75,15 @@ matches both, and `query(Audit, AnimalAudit)` needs both.
 ## Counts
 
 ```ruby
-expect { User.first }.to query.once
-expect { checkout }.to query(Order).twice
-expect { checkout }.to query(:payments).exactly(1).times
+expect { User.first }.to query.once  # or twice, thrice
+expect { checkout }.to query(Order).exactly(2).times
 expect { checkout }.to query.at_most(4).times
-expect { dashboard }.to query(:orders).at_least(1).times
-expect { dashboard }.to query.between(1, 3).times
 expect { dashboard }.to query(:orders).at_least(:once)
+expect { dashboard }.to query.between(1, 3).times  # or between(1..3)
 ```
 
-`exactly`, `at_least` and `at_most` also take `:once`, `:twice` and `:thrice`,
-and `thrice` and `time` are chains, as in rspec-mocks.
-
-`between` takes two Integers or a Range: `between(1, 3)` or `between(1..3)`.
+As in rspec-mocks, `exactly`, `at_least` and `at_most` take an Integer, `:once`,
+`:twice` or `:thrice`. A trailing `times` or `time` is optional.
 
 A count chain takes one target, or none to count every query, and a matcher
 takes one chain. For several targets, use a hash of Integers or Ranges:

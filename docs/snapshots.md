@@ -70,6 +70,9 @@ UPDATE_QUERY_SNAPSHOTS=1 bundle exec rspec spec/services/checkout_spec.rb
 the run to the specs you meant to change. Each one it rewrites is announced:
 `Updated query snapshot spec/query_snapshots/...`.
 
+`not_to match_query_snapshot` raises: a snapshot already fails on any change. To
+forbid a query, use `not_to query(...)`.
+
 
 ## New snapshots and CI
 
@@ -125,12 +128,12 @@ Two snapshots that would share a file raise, rather than overwrite each other:
 a second unnamed or same-named snapshot in one example, or two examples with the
 same description in one file.
 
-`not_to match_query_snapshot` raises: a snapshot already fails on any change. To
-forbid a query, use `not_to query(...)`.
-
 A name keeps the letters and digits of any script, lowercased, with `_` for the
 rest. A description with none, or one too long for a file name (255 bytes with
 `.txt`), raises and asks for a name.
+
+
+## Renamed and deleted examples
 
 Renaming an example starts a new snapshot from whatever it queries now, and
 leaves the old file behind. When a run says `Wrote` for an example you only

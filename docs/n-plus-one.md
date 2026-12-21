@@ -40,28 +40,28 @@ expect { Post.includes(:comments).each { |post| post.comments.count } }.to cause
 expect { Post.includes(:comments).each { |post| post.comments.size } }.not_to cause_n_plus_one
 ```
 
-`.on` narrows to N+1s that touch the given tables or models, or match the given
-patterns. List every target in one call.
-[`.matching`](query.md#narrowing-with-matching) narrows by SQL:
+
+## Narrowing
+
+`.on` keeps only the N+1s that touch the given tables or models, or match the
+given patterns. `.except` leaves those out, so you can allow a known N+1 and
+guard the rest. [`.matching`](query.md#narrowing-with-matching) narrows by SQL:
 
 ```ruby
 expect { get "/users" }.not_to cause_n_plus_one.on(:posts, :comments)
+expect { get "/users" }.not_to cause_n_plus_one.except(:comments)
 expect { get "/users" }.not_to cause_n_plus_one.on(Post).matching(/user_id/)
 ```
 
-`.except` is the mirror of `.on`: it leaves out N+1s that touch the given
-tables or models, or match the given patterns, so you can allow a known N+1 and
-guard the rest. A join touches every table it names. `.on`, `.except` and
-`.matching` combine:
+The three combine, and each is used once, so list every target in one call. A
+join touches every table it names.
 
-```ruby
-expect { get "/users" }.not_to cause_n_plus_one.except(:comments)  # a known N+1; guard the rest
-```
+`find_each` and `in_batches` over at least twice their batch size (1,000 by
+default) repeat the next-page query, so they're flagged too. Narrow to look past
+them.
 
-Narrowing also helps with batches. `find_each` and `in_batches` over at least
-twice their batch size (1,000 by default) repeat the next-page query, so
-they're flagged too. Narrow with `.on`, `.except` or `.matching` to look past
-it.
+
+## Pinning a known N+1
 
 `to cause_n_plus_one` pins a known N+1, so you hear about it when someone fixes
 it:
