@@ -16,7 +16,13 @@ RSpec.describe RSpec::Query::SnapshotMatcher do
     ENV.update(saved)
   end
 
-  before { allow(described_class).to receive(:dir).and_return(dir) }
+  let(:messages) { [] }
+
+  before do
+    allow(described_class).to receive(:dir).and_return(dir)
+    allow(RSpec.configuration.reporter).to receive(:message) { |message| messages << message }
+  end
+
   after { FileUtils.rm_rf(dir) }
 
   def record(*lines)
@@ -59,10 +65,12 @@ RSpec.describe RSpec::Query::SnapshotMatcher do
 
   describe "a recorded snapshot" do
     it "passes on the same queries, whatever their values" do
+      ENV["UPDATE_QUERY_SNAPSHOTS"] = "1"
       record(users)
       stub_capture('SELECT "users".* FROM "users" WHERE "users"."id" = 7 LIMIT 1')
 
       expect {}.to match_query_snapshot("checkout")
+      expect(messages).to be_empty
     end
 
     it "fails on a changed query, with a diff, and isn't rewritten" do
@@ -112,6 +120,7 @@ RSpec.describe RSpec::Query::SnapshotMatcher do
 
       expect {}.to match_query_snapshot("checkout")
       expect(file.read).to eq "#{orders}\n"
+      expect(messages).to eq ["Updated query snapshot #{file}"]
     end
 
     it "isn't rewritten when UPDATE_QUERY_SNAPSHOTS is 0" do

@@ -43,6 +43,8 @@ module RSpec
 
         path.dirname.mkpath
         path.write(@actual.map { |line| "#{line}\n" }.join)
+        # through the reporter, not puts, so json output stays parseable
+        RSpec.configuration.reporter.message("#{@expected ? "Updated" : "Wrote"} query snapshot #{display_path}")
         true
       end
 
