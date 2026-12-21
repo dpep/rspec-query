@@ -102,7 +102,7 @@ module RSpec
       # repeat came from a different call stack, database or executor run.
       def no_repeats
         repeated = @queries.reads.group_by(&:fingerprint).values.select { |group| group.size > 1 }
-        return "no query repeated" if repeated.empty?
+        return "no query repeated; if the N+1 is fixed, remove this pin or change it to `not_to`" if repeated.empty?
 
         "#{repeated.sum(&:size)} identical queries came from different call stacks, databases or requests"
       end

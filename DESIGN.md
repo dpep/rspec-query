@@ -121,8 +121,9 @@ It's a sibling, not `query(...).only`:
 
 ### Chains
 
-`once`, `twice`, `exactly(n)`, `at_least(n)`, `at_most(n)` and `times` (sugar)
-follow rspec-notifications; `between(min..max)` (or `between(min, max)`) is the range, as
+`once`, `twice`, `thrice`, `exactly(n)`, `at_least(n)`, `at_most(n)` and `times`
+or `time` (sugar) follow rspec-mocks, and so do the counts `:once`, `:twice` and
+`:thrice`; `between(min..max)` (or `between(min, max)`) is the range, as
 `query(users: min..max)` is in the hash. Counts are non-negative Integers. A count chain
 applies with no target (all queries) or one target. With more targets, or a
 hash, it raises and suggests the hash.
@@ -240,6 +241,8 @@ A verb on the block, like `query`, `raise_error` and `change`. `to` is allowed,
 so a known N+1 can be pinned and its fix noticed. When the listing shows repeats
 that didn't count, the message says why, so it doesn't look like a
 contradiction: "N identical queries came from different call stacks, databases or requests".
+When nothing repeats, it says the pin can go. That's conditional ("if the N+1 is
+fixed"), since a setup with one row repeats nothing either.
 
 ### `match_query_snapshot(name = nil)`
 

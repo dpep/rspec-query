@@ -74,7 +74,11 @@ expect { checkout }.to query(:payments).exactly(1).times
 expect { checkout }.to query.at_most(4).times
 expect { dashboard }.to query(:orders).at_least(1).times
 expect { dashboard }.to query.between(1, 3).times
+expect { dashboard }.to query(:orders).at_least(:once)
 ```
+
+`exactly`, `at_least` and `at_most` also take `:once`, `:twice` and `:thrice`,
+and `thrice` and `time` are chains, as in rspec-mocks.
 
 `between` takes two Integers or a Range: `between(1, 3)` or `between(1..3)`.
 

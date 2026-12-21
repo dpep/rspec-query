@@ -32,7 +32,7 @@ RSpec.describe RSpec::Query::NPlusOneMatcher do
     expect {
       expect {}.to cause_n_plus_one
     }.to fail_with(<<~MSG.chomp)
-      expected block to cause N+1 queries, but no query repeated
+      expected block to cause N+1 queries, but no query repeated; if the N+1 is fixed, remove this pin or change it to `not_to`
         - SELECT "users".* FROM "users"  (users)
     MSG
   end
