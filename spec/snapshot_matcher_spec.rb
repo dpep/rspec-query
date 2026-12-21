@@ -159,8 +159,52 @@ RSpec.describe RSpec::Query::SnapshotMatcher do
       }.to raise_error(ArgumentError, "#{file} is already the query snapshot of #{first.id}; give one of them its own name, as in `match_query_snapshot(\"checkout_2\")`")
     end
 
-    it "refuses a name with nothing to slug" do
-      expect { match_query_snapshot("!!") }.to raise_error(ArgumentError, 'query snapshot name "!!" has no letters or digits to name a file with')
+    # an example whose description is the text
+    def described(text)
+      example = instance_double(RSpec::Core::Example, id: "x[1:1]", file_path: RSpec.current_example.file_path, full_description: text)
+      allow(RSpec).to receive(:current_example).and_return(example)
+    end
+
+    def snapshots = dir.glob("**/*.txt").map { |path| path.basename.to_s }
+
+    it "keeps letters and digits of any script" do
+      stub_capture(users)
+      described("Checkout カードを請求する: Ünïcode №1")
+      expect {}.to match_query_snapshot
+
+      expect(snapshots).to eq ["checkout_カードを請求する_ünïcode_1.txt"]
+    end
+
+    it "finds one file for a name however its accents are composed" do
+      name = "Café İzmir"
+      slugs = %i[nfc nfd].map { |form| described_class.slug(name.unicode_normalize(form)) }
+
+      expect(slugs.uniq.size).to eq 1
+      expect(slugs.first).to be_unicode_normalized(:nfc)
+    end
+
+    it "refuses a name or description with no letters or digits" do
+      message = "%s has no letters or digits to name a query snapshot with; name it, as in `match_query_snapshot(\"short_name\")`"
+      expect {
+        expect {}.to match_query_snapshot("!!")
+      }.to raise_error(ArgumentError, format(message, '"!!"'))
+
+      described("→ !")
+      expect {
+        expect {}.to match_query_snapshot
+      }.to raise_error(ArgumentError, format(message, '"→ !"'))
+    end
+
+    it "refuses a file name over 255 bytes, before running the block" do
+      stub_capture(users)
+      described("あ" * 83 + "ab") # 251 bytes, 255 with .txt
+      expect {}.to match_query_snapshot
+
+      described("あ" * 84)
+      expect {
+        expect { raise "ran" }.to match_query_snapshot
+      }.to raise_error(ArgumentError, "the example's description makes a 256-byte query snapshot file name, over the 255 a file system allows; " \
+                                      "name it, as in `match_query_snapshot(\"short_name\")`")
     end
   end
 

@@ -10,6 +10,8 @@ module RSpec
       include RSpec::Matchers::Composable
 
       UPDATE = "UPDATE_QUERY_SNAPSHOTS"
+      # the longest file name Linux and macOS both allow
+      MAX_BYTES = 255
       # snapshot path => the id of the example that wrote it this run
       CLAIMS = {}
 
@@ -19,13 +21,13 @@ module RSpec
       # Set, and not "0" or "false", as CI tools and jest read CI.
       def self.env?(name) = !["", "0", "false"].include?(ENV[name].to_s)
 
-      def self.slug(text) = text.to_s.downcase.gsub(/[^a-z0-9]+/, "_").delete_prefix("_").delete_suffix("_")
+      # Composed (NFC), since Linux tells é from e + accent and macOS doesn't.
+      # Last, as downcase can decompose.
+      def self.slug(text)
+        text.to_s.unicode_normalize(:nfc).downcase.gsub(/[^[:alnum:]]+/, "_").delete_prefix("_").delete_suffix("_").unicode_normalize(:nfc)
+      end
 
       def initialize(name = nil)
-        if name && slug(name).empty?
-          raise ArgumentError, "query snapshot name #{name.to_s.inspect} has no letters or digits to name a file with"
-        end
-
         @name = name
       end
 
@@ -85,8 +87,21 @@ module RSpec
         @path ||= begin
           spec = File.realpath(example.file_path, Capture::LAUNCH_DIR).delete_prefix("#{Capture::ROOT}/")
           spec = spec.delete_prefix("spec/").delete_suffix(".rb").delete_suffix("_spec")
-          self.class.dir.join(spec.delete_prefix("/"), "#{slug(@name || example.full_description)}.txt")
+          self.class.dir.join(spec.delete_prefix("/"), file_name)
         end
+      end
+
+      def file_name
+        text = (@name || example.full_description).to_s
+        hint = "name it, as in `match_query_snapshot(\"short_name\")`"
+        slug = slug(text)
+        raise ArgumentError, "#{text.inspect} has no letters or digits to name a query snapshot with; #{hint}" if slug.empty?
+
+        name = "#{slug}.txt"
+        return name if name.bytesize <= MAX_BYTES
+
+        source = @name ? "this name" : "the example's description"
+        raise ArgumentError, "#{source} makes a #{name.bytesize}-byte query snapshot file name, over the #{MAX_BYTES} a file system allows; #{hint}"
       end
 
       def display_path = path.to_s.delete_prefix("#{Capture::ROOT}/")
