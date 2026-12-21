@@ -81,9 +81,9 @@ RSpec.describe RSpec::Query::SnapshotMatcher do
       expect(messages).to be_empty
     end
 
-    it "fails on a changed query, with a diff, and isn't rewritten" do
+    it "fails on a changed query, with a diff and the new query's call site, and isn't rewritten" do
       record(users, orders)
-      stub_capture(users, insert_order, orders)
+      stub_capture(users, build_query(insert_order, binds: [1], backtrace: ["app/checkout.rb:4"]), orders)
 
       expect {
         expect {}.to match_query_snapshot("checkout")
@@ -92,9 +92,9 @@ RSpec.describe RSpec::Query::SnapshotMatcher do
          #{users}
         +INSERT INTO "orders" (...) VALUES (?)
          #{orders}
-          - #{users}  (users)
-          * #{insert_order}  (orders)
-          - #{orders}  (orders)
+        Queries added:
+          * #{insert_order}  [1]  (orders)
+              from app/checkout.rb:4
         To accept the change, rerun the spec with UPDATE_QUERY_SNAPSHOTS=1 and commit the file.
       MSG
       expect(file.read).to eq "#{users}\n#{orders}\n"
@@ -117,7 +117,11 @@ RSpec.describe RSpec::Query::SnapshotMatcher do
 
       expect {
         expect {}.to match_query_snapshot("checkout")
-      }.to fail_with(/^-#{Regexp.escape(users)}$/)
+      }.to fail_with(<<~MSG.chomp)
+        expected block to match the query snapshot #{file}
+        -#{users}
+        To accept the change, rerun the spec with UPDATE_QUERY_SNAPSHOTS=1 and commit the file.
+      MSG
     end
 
     it "is rewritten with UPDATE_QUERY_SNAPSHOTS, and passes" do

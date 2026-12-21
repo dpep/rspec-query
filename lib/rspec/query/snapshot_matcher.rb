@@ -72,7 +72,7 @@ module RSpec
         [
           head,
           *changes.flat_map { |change| diff_lines(change) },
-          (Formatter.list(@queries, marked: added) unless @queries.empty?),
+          ("Queries added:\n#{Formatter.list(added, marked: added)}" if added.any?),
           "To accept the change, rerun the spec with #{UPDATE}=1 and commit the file.",
         ].compact.join("\n")
       end
