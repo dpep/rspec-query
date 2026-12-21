@@ -40,7 +40,7 @@ module RSpec
       RSpec::Query::QueryMatcher.new(targets, writes: true)
     end
 
-    # Asserts the block repeats a read from the same call site.
+    # Asserts the block repeats a read from the same call stack.
     #
     #   expect { get :index }.not_to cause_n_plus_one
     #   expect { get :index }.not_to cause_n_plus_one.on(Post).matching(/user_id/)

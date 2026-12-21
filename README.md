@@ -11,6 +11,7 @@ expect { User.first }.to query(User).once
 expect { checkout }.to only_query(:users, :orders, :payments)
 expect { checkout }.to write_to_database(orders: 2, payments: 1)
 expect { get "/users" }.not_to cause_n_plus_one
+expect { checkout }.to match_query_snapshot
 ```
 
 Each matcher records its block's queries, reads the tables from the SQL, and on
@@ -31,8 +32,8 @@ end
 In Rails, Bundler loads it; there's nothing to require. Elsewhere, add
 `require "rspec/query"` to `spec_helper.rb`.
 
-Put the code under test in `expect { }` and the setup outside it. A request
-spec and a model spec:
+Put the code under test in `expect { }` and the setup outside it, since
+[everything inside counts](#good-to-know). A request spec and a model spec:
 
 ```ruby
 RSpec.describe "GET /users", type: :request do
@@ -55,42 +56,6 @@ end
 ```
 
 
-## Good to know
-
-- **Everything inside `expect { }` counts**, including a lazy `let` loading for
-  the first time and your own lookups (`Post.first.id`). Setup inside the
-  block is the usual cause of a count higher than you expect, and it can make
-  `to query(:users)` pass for the wrong reason. Load setup before the block, or
-  use `let!`.
-- **So does whatever the block sets off**: callbacks, `after_commit`, jobs that
-  perform inside it, and queries from other threads, such as a Capybara
-  server's. [What counts](docs/query.md#what-counts) has the details.
-- **Transactions, schema lookups and query-cache hits don't count**, so they
-  can't break an `at_most`. [Ignored queries](#ignored-queries) has the list.
-- **An N+1 needs at least two rows.** With one, nothing repeats, so
-  `not_to cause_n_plus_one` passes whatever the code does. Seed two or more.
-- **Your own `query` hides the matcher.** A `let(:query)` or `def query` wins,
-  and the call fails with a confusing error. Use
-  [`make_queries`](docs/query.md#make_queries) in that group.
-
-The first one, in practice:
-
-```ruby
-RSpec.describe "loading a user's posts" do
-  let(:author) { User.first }
-
-  it "passes, but only because the let loads users inside the block" do
-    expect { author.posts.to_a }.to query(:users)
-  end
-
-  it "loads the let first, so the block's own queries are all that count" do
-    author
-    expect { author.posts.to_a }.not_to query(:users)
-  end
-end
-```
-
-
 ## query
 
 ```ruby
@@ -107,6 +72,10 @@ expect { checkout }.to query(Order)       # the model's table_name
 expect { dashboard }.to query(/COUNT\(/)  # any query whose SQL matches
 ```
 
+A mistyped table raises, so `not_to query(:order)` can't pass by accident:
+`there's no "order" table; did you mean :orders?`. See
+[mistyped tables](docs/query.md#mistyped-tables) for the exceptions.
+
 Count with a chain, which counts every query when it has no target, or put
 per-target counts in a hash. A count is an Integer or a Range:
 
@@ -118,8 +87,8 @@ expect { checkout }.to query(users: 1, Order => 2)
 expect { dashboard }.to query(orders: 1..3, /COUNT\(/ => 1)
 ```
 
-The [query guide](docs/query.md) covers count chains, narrowing with
-`.matching`, and `make_queries` for groups that define their own `query`.
+The [query guide](docs/query.md) covers how tables match, every count chain, and
+narrowing with `.matching`.
 
 
 ## only_query
@@ -169,8 +138,8 @@ narrowing with `.on` and `.except`.
 
 Records the block's queries, values stripped, to a file under
 `spec/query_snapshots/` that you commit. Later runs fail with a diff when a query
-is added, removed or changed; rerun with `UPDATE_QUERY_SNAPSHOTS=1` to accept
-the change, and it shows up in code review.
+is added, removed, changed or reordered. Rerun with `UPDATE_QUERY_SNAPSHOTS=1` to
+accept the change, and it shows up in code review.
 
 ```ruby
 expect { checkout }.to match_query_snapshot
@@ -262,6 +231,23 @@ more than one database, the tables end with the query's database, as in
 `(other thread)`.
 
 
+## Good to know
+
+- **Everything inside `expect { }` counts**, including a lazy `let` loading for
+  the first time and your own lookups (`Post.first.id`). Setup inside the
+  block is the usual cause of a count higher than you expect, and it can make
+  `to query(:users)` pass for the wrong reason. Load setup before the block, or
+  use `let!`.
+- **So does whatever the block sets off**: callbacks, `after_commit`, jobs that
+  perform inside it, and queries from other threads, such as a Capybara
+  server's. [What counts](docs/query.md#what-counts) has the details.
+- **An N+1 needs at least two rows.** With one, nothing repeats, so
+  `not_to cause_n_plus_one` passes whatever the code does. Seed two or more.
+- **Your own `query` hides the matcher.** A `let(:query)` or `def query` wins,
+  and the call fails with a confusing error. Use
+  [`make_queries`](docs/query.md#make_queries) in that group.
+
+
 ## Ignored queries
 
 Some queries aren't really the block's, so they don't count:
@@ -292,7 +278,7 @@ A change lasts as long as the scope that made it:
 
 ## Documentation
 
-- [query, only_query and write_to_database](docs/query.md): targets, counts and what counts, `.matching`, `make_queries`
+- [query, only_query and write_to_database](docs/query.md): targets, typos, counts and what counts, `.matching`, `make_queries`
 - [cause_n_plus_one](docs/n-plus-one.md): what counts as an N+1, narrowing, and threads, requests and jobs
 - [match_query_snapshot](docs/snapshots.md): the snapshot file, updating it, naming, and CI
 - [capture_queries](docs/capture-queries.md): the query collection, for custom assertions
