@@ -70,7 +70,9 @@ A target normalizes to a **key**: a table name, or a `Regexp` kept as a pattern.
   names the table to use instead.
 - A `Regexp` matches `sql_without_comments` (see SQL analysis), so query-log
   tags can't satisfy it.
-- Anything else raises `ArgumentError`.
+- Anything else raises `ArgumentError`, and so does a String that can only be SQL
+  (whitespace, a paren, `*`, or a bare statement keyword). A typo of a real
+  table raises too: see Table typos.
 
 Table targets normalize through `RSpec::Query.table(target)` to a `Table`
 (a name, and a model's databases or nil for any), which `Queries#touching` and
@@ -139,6 +141,41 @@ hash, it raises and suggests the hash.
 - two patterns: one lookahead Regexp
 - two `.on` calls: one `.on` with every target
 
+### Table typos
+
+`not_to query(:order)` would pass whatever the block does. So once the block has
+run, `TableNames.refuse_typos!` checks each table name no query touched, for
+both matcher classes and `Queries#touching`. It raises only when the name is a
+near miss of a real table: its `tableize` is a table (`person`), or SpellChecker
+suggests one within two edits (`paymnets`). SpellChecker alone would refuse
+`order_items` and `orders_v2` as `orders`, and those are names people forbid
+after dropping a table. A name close to nothing passes, and so do a
+schema-qualified name, a bare name that's a table in another postgres schema,
+and any name a query touched (a temp table). A `Regexp` targets the rest.
+
+**The tables come from `connection.data_sources`**, asked of every writing pool.
+A false refusal breaks a good spec, so anything short of the full, current list
+skips the check:
+
+- **Not loaded models.** They autoload lazily, so the list, and with it the
+  verdict, would depend on which specs ran first.
+- **Not the schema cache.** It has no public reader for its table list, and it's
+  stale for a table created mid-suite.
+- **No connection is opened or waited for.** A pool is asked only if this thread
+  holds one of its connections, one is idle, or fixtures pinned one, so
+  `with_connection` does what the app's next query would. A database the suite
+  hasn't used, or that's down, has none.
+- **Every database or none.** The name could be a table in the one that's
+  missing, including one whose abstract class hasn't autoloaded.
+- **Transactions are left alone.** Listing is one catalog SELECT. In an aborted
+  postgres transaction it raises, which skips the check and leaves the rollback
+  to the test.
+- **It isn't counted.** A compound runs one matcher in another's block, so
+  `Capture.uncounted` hides the listing from this gem even when `:schema` isn't
+  ignored. Other subscribers see it named "SCHEMA".
+- **Real names are listed once**, then remembered. Only a name that's no table
+  lists again.
+
 ### Refused combinations (all `ArgumentError`)
 
 - `not_to` with a count or a hash: "never" or "any number but n"?
@@ -148,6 +185,7 @@ hash, it raises and suggests the hash.
 - A count chain with several targets or a hash.
 - A second count, `.matching` or `.on`.
 - Abstract-class and STI-subclass targets.
+- A table name that's SQL, or a typo of a real table.
 - `cause_n_plus_one(targets)`; the error points at `.on`.
 - A value instead of a block (`expect(x).to query`).
 - `not_to match_query_snapshot`: a snapshot already fails on any change.
@@ -574,6 +612,7 @@ lib/rspec/query/sql.rb              SQL.tables / write_tables / operation / fing
 lib/rspec/query/query.rb            Query (Data.define), from_payload
 lib/rspec/query/queries.rb          Queries collection, n_plus_ones
 lib/rspec/query/capture.rb          subscription, ignore filter, cleaner, materialize
+lib/rspec/query/table_names.rb      refuses table typos and SQL given as a table name
 lib/rspec/query/formatter.rb        failure listing
 lib/rspec/query/query_matcher.rb    query / make_queries / only_query / write_to_database
 lib/rspec/query/n_plus_one_matcher.rb

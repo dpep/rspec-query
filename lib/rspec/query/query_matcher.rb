@@ -158,6 +158,7 @@ module RSpec
 
       def capture(block)
         @queries = RSpec::Query.capture(&block)
+        TableNames.refuse_typos!(@expected.keys, @queries)
         @scope = @writes ? @queries.writes : @queries
         @scope = @scope.matching(@pattern) if @pattern
       end
