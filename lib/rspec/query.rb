@@ -7,6 +7,7 @@ require_relative "query/sql"
 require_relative "query/query"
 require_relative "query/queries"
 require_relative "query/capture"
+require_relative "query/table_names"
 require_relative "query/matchers"
 
 module RSpec
@@ -48,6 +49,7 @@ module RSpec
       def table_name(target)
         case target
         when String, Symbol
+          TableNames.refuse_sql!(target.to_s)
           return target.to_s unless target.empty?
         when Class
           return model_table_name(target) if target < ActiveRecord::Base
